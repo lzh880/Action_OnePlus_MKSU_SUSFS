@@ -345,6 +345,26 @@ jobs:
             fi
           fi
 
+      # built-in 驱动静态注入: 无条件 obj-y 编进 vmlinux, 无 ko/无模块对象/无 insmod
+      # 依赖 driver/builtin/{nova_bi.c,Makefile} 已提交进本仓库(GitHub Actions 可读 $GITHUB_WORKSPACE)
+      - name: Inject built-in nova bridge
+        run: |
+          cd kernel_workspace/kernel_platform/common
+          SRC="$GITHUB_WORKSPACE/driver/builtin"
+          echo "=== inject built-in nova bridge ==="
+          test -f "$SRC/nova_bi.c" || { echo "nova_bi.c missing in repo"; exit 1; }
+          mkdir -p drivers/nova_bi
+          cp "$SRC/nova_bi.c" drivers/nova_bi/
+          cp "$SRC/Makefile"  drivers/nova_bi/Makefile
+          # 无条件编进内核本体(obj-y), 不依赖 Kconfig/defconfig,
+          # 规避 bazel/oplus 构建读取不同 config 片段的不确定性
+          grep -q 'nova_bi/' drivers/Makefile || \
+            printf '\nobj-y += nova_bi/\n' >> drivers/Makefile
+          echo "--- drivers/Makefile tail ---"
+          tail -n 4 drivers/Makefile
+          echo "--- injected source ---"
+          ls -l drivers/nova_bi/
+
       - name: Build kernel
         if: ${{ github.event.inputs.CPU == 'sm8650' || github.event.inputs.CPU == 'sm7675' }}
         run: |
@@ -355,7 +375,31 @@ jobs:
         if: ${{ github.event.inputs.CPU != 'sm8650' && github.event.inputs.CPU != 'sm7675' }}
         run: |
          cd kernel_workspace
-         LTO=thin SYSTEM_DLKM_RE_SIGN=0 BUILD_SYSTEM_DLKM=0 KMI_SYMBOL_LIST_STRICT_MODE=0 ./kernel_platform/oplus/build/oplus_build_kernel.sh ${{ github.event.inputs.CPUD }} ${{ github.event.inputs.BUILD_METHOD }}
+          # LTO=thin removed: build_with_bazel.py reports "--lto is not supported now"; LTO=thin makes canoe/sm8845 fail at query stage (no Image produced).
+          SYSTEM_DLKM_RE_SIGN=0 BUILD_SYSTEM_DLKM=0 KMI_SYMBOL_LIST_STRICT_MODE=0 ./kernel_platform/oplus/build/oplus_build_kernel.sh ${{ github.event.inputs.CPUD }} ${{ github.event.inputs.BUILD_METHOD }}
+
+      # built-in 验收(软检查, 不阻断打包): 确认 __nv_init 已链进内核本体, 且没有生成 nova 的 .ko
+      - name: Verify built-in nova bridge
+        run: |
+          cd kernel_workspace/kernel_platform
+          echo "=== verify built-in nova bridge ==="
+          VL=$(find . -name vmlinux -type f 2>/dev/null | head -n1)
+          if [ -n "$VL" ]; then
+            echo "vmlinux=$VL"
+            if nm -n "$VL" 2>/dev/null | grep -q '__nv_init'; then
+              echo "[OK] __nv_init present in vmlinux -> statically built-in"
+            else
+              echo "[WARN] __nv_init NOT found in vmlinux (check inject step)"
+            fi
+          else
+            echo "[WARN] vmlinux not found in tree; built-in status unverified here"
+          fi
+          KO=$(find . -name '*.ko' 2>/dev/null | grep -iE 'nova_bi|nova_cheat' || true)
+          if [ -z "$KO" ]; then
+            echo "[OK] no nova .ko produced -> pure built-in, no module object"
+          else
+            echo "[WARN] unexpected nova .ko: $KO"
+          fi
 
       - name: Make AnyKernel3
         run: |

@@ -247,7 +247,10 @@ jobs:
           cd kernel_workspace/kernel_platform/common
           cp ../../SukiSU_patch/69_hide_stuff.patch ./
           echo "正在打隐藏应用补丁"
-          patch -p1 -F 3 < 69_hide_stuff.patch
+          # 该 patch 针对旧 GKI(5.10/6.6), Ace6T 6.12 上下文漂移; 加大 fuzz 并容错, 不阻断编译。
+          # 注: 此 patch 隐藏的是 lineage/jit-zygote-cache 等 ROM 特征, 与 Nova 驱动隐蔽无关;
+          #     驱动隐蔽靠 KPM/LKM 摘链方案, 不依赖这一步。
+          patch -p1 -F 5 --batch < 69_hide_stuff.patch || echo "[WARN] 69_hide_stuff patch failed (6.12 context drift), continue without ROM-feature hide"
 
       - name: Apply LZ4KD
         run: |

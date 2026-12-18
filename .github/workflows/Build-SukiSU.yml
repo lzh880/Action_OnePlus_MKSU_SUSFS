@@ -15,6 +15,7 @@ on:
           - sm8550
           - sm8650
           - sm8750
+          - sm8845
           - sm8850
       FEIL:
         type: choice
@@ -38,6 +39,7 @@ on:
           - oneplus12_v
           - oneplus_13r
           - oneplus_ace3_pro_v
+          - oneplus_ace_6t
           - oneplus_ace5
           - oneplus_pad2_v
           - oneplus_13
@@ -51,7 +53,7 @@ on:
         type: choice
         description: "处理器代号"
         required: true
-        default: kalama
+        default: canoe
         options:
           - crow
           - waipio
@@ -180,11 +182,11 @@ jobs:
           git add -A
           git commit -m "Force remove -dirty suffix from kernel version"
 
-      # 添加 SukiSU Ultra
-      - name: Add KernelSU-SukiSU Ultra
+      # 添加 SukiSU Nova (Ultra 正统续作, 内置 KPM 隐藏驱动能力)
+      - name: Add KernelSU-SukiSU Nova
         run: |
           cd kernel_workspace/kernel_platform
-          curl -LSs "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU-Ultra/main/kernel/setup.sh" | bash -s builtin
+          curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh" | bash -s
           cd ./KernelSU
           KSU_VERSION=$(expr $(/usr/bin/git rev-list --count main) "+" 10606)
           echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV

@@ -133,6 +133,11 @@ jobs:
           git config --global user.name "Numbersf"
           git config --global user.email "263623064@qq.com"
 
+      # CI fix: workflow never checked out this repo; $GITHUB_WORKSPACE had no
+      # driver/builtin/nova_bi.c, so Inject step failed "nova_bi.c missing in repo".
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Install dependencies
         run: |
           sudo apt update && sudo apt upgrade -y
@@ -350,9 +355,16 @@ jobs:
       - name: Inject built-in nova bridge
         run: |
           cd kernel_workspace/kernel_platform/common
-          SRC="$GITHUB_WORKSPACE/driver/builtin"
+          SRC="${{ github.workspace }}/driver/builtin"
           echo "=== inject built-in nova bridge ==="
+          echo "GITHUB_WORKSPACE=$GITHUB_WORKSPACE"
+          echo "SRC=$SRC"
+          echo "--- workspace root listing ---"
+          ls -la "$GITHUB_WORKSPACE" || true
+          echo "--- driver/builtin listing ---"
+          ls -la "$SRC" || true
           test -f "$SRC/nova_bi.c" || { echo "nova_bi.c missing in repo"; exit 1; }
+          test -f "$SRC/Makefile" || { echo "Makefile missing in repo"; exit 1; }
           mkdir -p drivers/nova_bi
           cp "$SRC/nova_bi.c" drivers/nova_bi/
           cp "$SRC/Makefile"  drivers/nova_bi/Makefile

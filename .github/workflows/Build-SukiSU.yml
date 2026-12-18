@@ -201,12 +201,23 @@ jobs:
       - name: Add KernelSU-SukiSU Nova
         run: |
           cd kernel_workspace/kernel_platform
-          curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh" | bash -s
+          # 官方 setup.sh 内部 clone 自建服务器 git.zako.shirkneko.top:20004，CI 上不可达(set -eu 直接挂)。
+          # 改用 GitHub 官方源手动等价执行 setup.sh 的 initialize_variables + setup_kernelsu 逻辑。
+          git clone https://github.com/SukiSU-Nova/SukiSU-Nova.git KernelSU
           cd ./KernelSU
+          KSU_TAG=$(git describe --abbrev=0 --tags)
+          git checkout "$KSU_TAG"
+          echo "KSU_TAG=$KSU_TAG" >> $GITHUB_ENV
           KSU_VERSION=$(expr $(/usr/bin/git rev-list --count main) "+" 10606)
           echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
           export KSU_VERSION=$KSU_VERSION
           sed -i "s/DKSU_VERSION=12800/DKSU_VERSION=${KSU_VERSION}/" kernel/Makefile
+          cd ..
+          # 等价 setup.sh：建 kernelsu 软链 + Makefile/Kconfig 条目(Ace6T 驱动目录为 common/drivers)
+          ln -sf "$(realpath --relative-to=common/drivers KernelSU/kernel)" common/drivers/kernelsu
+          grep -q "kernelsu" common/drivers/Makefile || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> common/drivers/Makefile
+          grep -q 'source "drivers/kernelsu/Kconfig"' common/drivers/Kconfig || sed -i "/endmenu/i\source \"drivers/kernelsu/Kconfig\"" common/drivers/Kconfig
+          echo "[+] SukiSU-Nova setup done from GitHub source (tag=$KSU_TAG)"
 
       - name: Apply Patches SukiSU Ultra
         run: |

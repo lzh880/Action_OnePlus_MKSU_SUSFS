@@ -161,7 +161,12 @@ jobs:
         run: |
           mkdir kernel_workspace && cd kernel_workspace
           repo init -u https://github.com/OnePlusOSS/kernel_manifest.git -b refs/heads/oneplus/${{ github.event.inputs.CPU }} -m ${{ github.event.inputs.FEIL }}.xml --depth=1
-          repo sync
+          # 修复顽疾: manifest里两个测试工具项目指向远程已删死分支 ks-kernel.lnx.5.0.r3-rel,
+          # repo sync 会反复fetch不存在ref重试十几分钟后整体失败。这俩编译内核用不到, 从manifest删除。
+          sed -i '\|name="kernel_platform/prebuilts/asuite"|d; \|name="kernel_platform/tools/tradefederation/prebuilts"|d' .repo/manifests/${{ github.event.inputs.FEIL }}.xml
+          echo "=== 已删除死分支测试项目, 剩余project数: ==="
+          grep -c '<project ' .repo/manifests/${{ github.event.inputs.FEIL }}.xml
+          repo sync --no-tags --no-clone-bundle
           if [  -e kernel_platform/common/BUILD.bazel ]; then
           sed -i '/^[[:space:]]*"protected_exports_list"[[:space:]]*:[[:space:]]*"android\/abi_gki_protected_exports_aarch64",$/d' kernel_platform/common/BUILD.bazel
           fi

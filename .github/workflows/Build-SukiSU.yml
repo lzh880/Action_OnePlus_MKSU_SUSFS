@@ -177,15 +177,25 @@ jobs:
           rm kernel_platform/msm-kernel/android/abi_gki_protected_exports_* || echo "No protected exports!"
 
       # 删除 -dirty 后缀
+      # 容错: Ace6T(sm8845/canoe)的manifest只有 common, 无 msm-kernel, dtc 叫 qcom-dtc。
+      # 原脚本 bash -e 下一句 sed 找不到文件就整体退出, 故改为存在才处理 + commit 容错。
       - name: Force remove -dirty suffix
         run: |
           cd kernel_workspace/kernel_platform
-          sed -i 's/ -dirty//g' common/scripts/setlocalversion
-          sed -i 's/ -dirty//g' msm-kernel/scripts/setlocalversion
-          sed -i 's/ -dirty//g' external/dtc/scripts/setlocalversion
-          sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' common/scripts/setlocalversion
+          for f in common/scripts/setlocalversion msm-kernel/scripts/setlocalversion \
+                   external/dtc/scripts/setlocalversion external/qcom-dtc/scripts/setlocalversion; do
+            if [ -f "$f" ]; then
+              sed -i 's/ -dirty//g' "$f"
+              echo "patched $f"
+            else
+              echo "skip (not found): $f"
+            fi
+          done
+          if [ -f common/scripts/setlocalversion ]; then
+            sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' common/scripts/setlocalversion
+          fi
           git add -A
-          git commit -m "Force remove -dirty suffix from kernel version"
+          git commit -m "Force remove -dirty suffix from kernel version" || echo "No changes to commit (OK)"
 
       # 添加 SukiSU Nova (Ultra 正统续作, 内置 KPM 隐藏驱动能力)
       - name: Add KernelSU-SukiSU Nova
@@ -394,13 +404,19 @@ jobs:
       - name: Apply patch_linux and replace Image
         if: ${{ github.event.inputs.KPM == 'true' }}
         run: |
-          cd /home/runner/work/Action_OnePlus_MKSU_SUSFS/Action_OnePlus_MKSU_SUSFS/kernel_workspace/kernel_platform/out/msm-kernel-${{ github.event.inputs.CPUD }}-${{ github.event.inputs.BUILD_METHOD }}/dist
-
+          # Ace6T(canoe/sm8845) 用 oplus_build_kernel.sh, 输出目录非 msm-kernel-*/dist。
+          # 自动定位含 Image 的 dist 目录, 避免硬编码路径 cd 失败。
+          PLAT="$GITHUB_WORKSPACE/kernel_workspace/kernel_platform"
+          IMG_DIR=$(find "$PLAT/out" -type d -name dist -exec sh -c 'test -f "$1/Image" && echo "$1"' _ {} \; | head -n 1)
+          if [ -z "$IMG_DIR" ]; then
+            IMG_DIR=$(dirname "$(find "$PLAT/out" -name Image -type f | head -n 1)")
+          fi
+          echo "patch_linux workdir = $IMG_DIR"
+          cd "$IMG_DIR" || exit 1
           curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
           chmod +x patch_linux
           ./patch_linux
-          rm -f Image
-          mv oImage Image
+          if [ -f oImage ]; then rm -f Image && mv oImage Image; fi
           cp Image $GITHUB_WORKSPACE/AnyKernel3/Image
 
       # 下载 SUSFS 模块（CI）

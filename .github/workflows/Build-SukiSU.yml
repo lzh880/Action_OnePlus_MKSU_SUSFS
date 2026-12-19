@@ -339,6 +339,48 @@ jobs:
           cd ./common
           patch -p1 -F 0 --batch --forward < 50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch \
             || echo "[WARN] 50_add patch 部分 hunk 未应用 (fs/* 已 cp 覆盖, 继续)"
+
+          # ★确定性补 include★: 50_add patch 给14个文件加 #include <linux/susfs_def.h>,
+          # -F0 严格匹配下 include hunk 失败(如 base.c Hunk#1@100), 但调用点 hunk 成功
+          # -> SUSFS_IS_* 宏未定义 -> 编译期 undeclared 崩溃。
+          # 这里绕过 patch, 直接给所有"调用 SUSFS_IS_* 但缺 include"的 .c 文件补上,
+          # 头文件由上方 cp include/linux/* 覆盖而来。幂等(已含则跳过)。
+          if [ -f include/linux/susfs_def.h ]; then
+          python3 - <<'PYEOF'
+          import os
+          fixed = []
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in ('bazel-out','bazel-cache','out','.git')]
+              for fn in files:
+                  if not fn.endswith('.c'):
+                      continue
+                  fp = os.path.join(root, fn)
+                  try:
+                      txt = open(fp, encoding='utf-8', errors='ignore').read()
+                  except Exception:
+                      continue
+                  if 'SUSFS_IS_' not in txt or 'susfs_def.h' in txt:
+                      continue
+                  lines = txt.splitlines(keepends=True)
+                  last = -1
+                  for i, ln in enumerate(lines):
+                      if ln.startswith('#include'):
+                          last = i
+                  if last < 0:
+                      continue
+                  lines.insert(last + 1, '#include <linux/susfs_def.h>\n')
+                  try:
+                      open(fp, 'w', encoding='utf-8').writelines(lines)
+                      fixed.append(fp)
+                  except Exception as e:
+                      print(f'[include fix] SKIP {fp}: {e}')
+          print(f'[include fix] patched {len(fixed)} files:')
+          for f in fixed:
+              print('  ' + f)
+          PYEOF
+          else
+            echo "[WARN] include/linux/susfs_def.h 不存在, 跳过补 include"
+          fi
           echo "完成"
 
       - name: Apply Hide Stuff Patches

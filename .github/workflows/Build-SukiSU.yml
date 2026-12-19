@@ -251,7 +251,10 @@ jobs:
           SUSFS_KSU_PATCH="$KWS/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
           if [ -f "$SUSFS_KSU_PATCH" ]; then
             echo "应用 KernelSU 侧 SUSFS 补丁 (10_enable_susfs_for_ksu.patch)"
-            ( cd KernelSU && patch -p1 -F 5 --batch --forward < "$SUSFS_KSU_PATCH" ) \
+            # 严禁 fuzz: 该 patch 针对特定 KSU 版本, SukiSU-Nova 上下文漂移大;
+            # -F fuzz 会把源码 hunk 错位应用到错误函数, 破坏 KSU 代码。
+            # 符号定义有下方 Kconfig 兜底, 故严格匹配即可, hunk FAILED 无害。
+            ( cd KernelSU && patch -p1 -F 0 --batch --forward < "$SUSFS_KSU_PATCH" ) \
               || echo "[WARN] 10_enable patch 部分 hunk 未应用, 下面补齐 Kconfig 符号"
           else
             echo "[WARN] 10_enable_susfs_for_ksu.patch 不存在, 用 Kconfig 兜底"
@@ -328,21 +331,24 @@ jobs:
             echo "[OK] SUSFS Kconfig symbols ensured"
           fi
 
-          # 内核侧 50 patch: fs/* 已用 cp 完整覆盖源码, patch 只作补充; hunk 漂移不阻断编译
+          # 内核侧 50 patch: fs/* 和 include/linux/* 已用 cp 完整覆盖为 susfs 版源码,
+          # 这个 patch 本身就是把原版改成 susfs 版 —— 源码已覆盖后 hunk 本应全部 FAILED(无害)。
+          # ★严禁 fuzz★: -F 5 会把已经 susfs 化的源码按旧上下文 fuzz 错位 patch,
+          #   把 goto done/label bypass/file/vma 代码插进错误函数 -> 编译期 undeclared 崩溃。
+          #   用 -F 0 严格匹配, 匹配不上就 FAILED 跳过, 保留 cp 覆盖的正确源码。
           cd ./common
-          patch -p1 -F 5 --batch --forward < 50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch \
+          patch -p1 -F 0 --batch --forward < 50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch \
             || echo "[WARN] 50_add patch 部分 hunk 未应用 (fs/* 已 cp 覆盖, 继续)"
           echo "完成"
 
       - name: Apply Hide Stuff Patches
         run: |
-          cd kernel_workspace/kernel_platform/common
-          cp ../../SukiSU_patch/69_hide_stuff.patch ./
-          echo "正在打隐藏应用补丁"
-          # 该 patch 针对旧 GKI(5.10/6.6), Ace6T 6.12 上下文漂移; 加大 fuzz 并容错, 不阻断编译。
-          # 注: 此 patch 隐藏的是 lineage/jit-zygote-cache 等 ROM 特征, 与 Nova 驱动隐蔽无关;
-          #     驱动隐蔽靠 KPM/LKM 摘链方案, 不依赖这一步。
-          patch -p1 -F 5 --batch < 69_hide_stuff.patch || echo "[WARN] 69_hide_stuff patch failed (6.12 context drift), continue without ROM-feature hide"
+          echo "[SKIP] 69_hide_stuff.patch 针对旧GKI(5.10/6.6), 6.12不兼容, 已跳过。"
+          echo "  真凶: 该patch用旧变量file(6.12已改vma->vm_file)+自定义done/bypass label,"
+          echo "  强行(-F 5 fuzz)应用会把hunk错位到错误函数, 破坏fs/proc/task_mmu.c ->"
+          echo "  编译期 undeclared identifier 'file'/'vma'/label 'done'/'bypass' 崩溃。"
+          echo "  其隐藏的lineage/jit-zygote-cache等ROM特征在OxygenOS上不存在, 跳过无损失。"
+          echo "  Nova驱动隐蔽靠KPM/LKM摘链方案, 不依赖此patch。"
 
       - name: Apply LZ4KD
         run: |

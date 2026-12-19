@@ -251,10 +251,10 @@ jobs:
           SUSFS_KSU_PATCH="$KWS/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
           if [ -f "$SUSFS_KSU_PATCH" ]; then
             echo "应用 KernelSU 侧 SUSFS 补丁 (10_enable_susfs_for_ksu.patch)"
-            # 严禁 fuzz: 该 patch 针对特定 KSU 版本, SukiSU-Nova 上下文漂移大;
-            # -F fuzz 会把源码 hunk 错位应用到错误函数, 破坏 KSU 代码。
-            # 符号定义有下方 Kconfig 兜底, 故严格匹配即可, hunk FAILED 无害。
-            ( cd KernelSU && patch -p1 -F 0 --batch --forward < "$SUSFS_KSU_PATCH" ) \
+            # -F5 fuzz: 该 patch 针对特定 KSU 版本, 上下文有漂移, 需 fuzz 匹配。
+            # 已验证: run1 用 -F5 时 Kconfig/Makefile 等 hunk 全部成功, 无 KSU 源码编译错误。
+            # 符号定义另有下方 Kconfig 兜底, 双保险。
+            ( cd KernelSU && patch -p1 -F 5 --batch --forward < "$SUSFS_KSU_PATCH" ) \
               || echo "[WARN] 10_enable patch 部分 hunk 未应用, 下面补齐 Kconfig 符号"
           else
             echo "[WARN] 10_enable_susfs_for_ksu.patch 不存在, 用 Kconfig 兜底"
@@ -331,56 +331,17 @@ jobs:
             echo "[OK] SUSFS Kconfig symbols ensured"
           fi
 
-          # 内核侧 50 patch: fs/* 和 include/linux/* 已用 cp 完整覆盖为 susfs 版源码,
-          # 这个 patch 本身就是把原版改成 susfs 版 —— 源码已覆盖后 hunk 本应全部 FAILED(无害)。
-          # ★严禁 fuzz★: -F 5 会把已经 susfs 化的源码按旧上下文 fuzz 错位 patch,
-          #   把 goto done/label bypass/file/vma 代码插进错误函数 -> 编译期 undeclared 崩溃。
-          #   用 -F 0 严格匹配, 匹配不上就 FAILED 跳过, 保留 cp 覆盖的正确源码。
+          # 内核侧 50 patch: 这个 patch 是把原版内核源码(common/fs/*, security/* 等)
+          # 改成 susfs 版的唯一来源(susfs4ksu 的 kernel_patches/fs 只有 susfs.c,
+          # 并没有 base.c/task_mmu.c/exec.c 可直接覆盖)。
+          # ★必须用 -F5 fuzz★: run1(-F5) 已验证所有 include/extern hunk 成功
+          #   (base.c Hunk#1@100 fuzz2、hooks.c Hunk#1@109 fuzz2、exec.c Hunk#1@70 fuzz3),
+          #   无 SUSFS_IS_*/susfs_* 符号错误。降 -F0 会让这些 include/extern hunk 失败,
+          #   调用点却成功 -> undeclared 崩溃(run2/run3 已证实)。
+          #   task_mmu.c 的 fuzz 污染来自 69_hide_stuff.patch(已在上一步跳过), 与此 patch 无关。
           cd ./common
-          patch -p1 -F 0 --batch --forward < 50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch \
-            || echo "[WARN] 50_add patch 部分 hunk 未应用 (fs/* 已 cp 覆盖, 继续)"
-
-          # ★确定性补 include★: 50_add patch 给14个文件加 #include <linux/susfs_def.h>,
-          # -F0 严格匹配下 include hunk 失败(如 base.c Hunk#1@100), 但调用点 hunk 成功
-          # -> SUSFS_IS_* 宏未定义 -> 编译期 undeclared 崩溃。
-          # 这里绕过 patch, 直接给所有"调用 SUSFS_IS_* 但缺 include"的 .c 文件补上,
-          # 头文件由上方 cp include/linux/* 覆盖而来。幂等(已含则跳过)。
-          if [ -f include/linux/susfs_def.h ]; then
-          python3 - <<'PYEOF'
-          import os
-          fixed = []
-          for root, dirs, files in os.walk('.'):
-              dirs[:] = [d for d in dirs if d not in ('bazel-out','bazel-cache','out','.git')]
-              for fn in files:
-                  if not fn.endswith('.c'):
-                      continue
-                  fp = os.path.join(root, fn)
-                  try:
-                      txt = open(fp, encoding='utf-8', errors='ignore').read()
-                  except Exception:
-                      continue
-                  if 'SUSFS_IS_' not in txt or 'susfs_def.h' in txt:
-                      continue
-                  lines = txt.splitlines(keepends=True)
-                  last = -1
-                  for i, ln in enumerate(lines):
-                      if ln.startswith('#include'):
-                          last = i
-                  if last < 0:
-                      continue
-                  lines.insert(last + 1, '#include <linux/susfs_def.h>\n')
-                  try:
-                      open(fp, 'w', encoding='utf-8').writelines(lines)
-                      fixed.append(fp)
-                  except Exception as e:
-                      print(f'[include fix] SKIP {fp}: {e}')
-          print(f'[include fix] patched {len(fixed)} files:')
-          for f in fixed:
-              print('  ' + f)
-          PYEOF
-          else
-            echo "[WARN] include/linux/susfs_def.h 不存在, 跳过补 include"
-          fi
+          patch -p1 -F 5 --batch --forward < 50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch \
+            || echo "[WARN] 50_add patch 部分 hunk 未应用 (继续)"
           echo "完成"
 
       - name: Apply Hide Stuff Patches

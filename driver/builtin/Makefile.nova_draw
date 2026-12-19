@@ -1,0 +1,2 @@
+# nova_draw - built-in only. Never emit a .ko.
+obj-y += nova_draw.o

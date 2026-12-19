@@ -227,6 +227,7 @@ jobs:
       - name: Apply Patches SukiSU Ultra
         run: |
           cd kernel_workspace
+          KWS="$GITHUB_WORKSPACE/kernel_workspace"
           git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}
           git clone https://github.com/SukiSU-Nova/SukiSU_patch.git
           cd kernel_platform
@@ -243,8 +244,94 @@ jobs:
           cp -r ../SukiSU_patch/other/zram/lz4k_oplus ./common/lib/
           fi
 
+          # ---- KernelSU 侧 SUSFS 集成 (10_enable patch) ----
+          # config KSU_SUSFS* 定义在这个 patch 的 kernel/Kconfig 里。不打则符号无定义,
+          # Kleaf 的 savedefconfig 会把 defconfig 里这些符号全部丢弃 -> SUSFS 失效。
+          # 应用后无论结果如何都补齐 Kconfig 符号, 保证 savedefconfig 保留 + susfs.o 编进。
+          SUSFS_KSU_PATCH="$KWS/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
+          if [ -f "$SUSFS_KSU_PATCH" ]; then
+            echo "应用 KernelSU 侧 SUSFS 补丁 (10_enable_susfs_for_ksu.patch)"
+            ( cd KernelSU && patch -p1 -F 5 --batch --forward < "$SUSFS_KSU_PATCH" ) \
+              || echo "[WARN] 10_enable patch 部分 hunk 未应用, 下面补齐 Kconfig 符号"
+          else
+            echo "[WARN] 10_enable_susfs_for_ksu.patch 不存在, 用 Kconfig 兜底"
+          fi
+          KSU_KCFG="$KWS/kernel_platform/KernelSU/kernel/Kconfig"
+          if [ -f "$KSU_KCFG" ] && ! grep -q '^config KSU_SUSFS$' "$KSU_KCFG"; then
+            echo "补写 SUSFS Kconfig 符号定义 -> $KSU_KCFG"
+            cat >> "$KSU_KCFG" <<'SUSFSEOF'
+
+          config KSU_SUSFS
+          	bool "KSU SUSFS"
+          	default n
+          config KSU_SUSFS_HAS_MAGIC_MOUNT
+          	bool "SUSFS magic mount"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_PATH
+          	bool "SUS_PATH"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_MOUNT
+          	bool "SUS_MOUNT"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT
+          	bool "auto add SUS for KSU default mount"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT
+          	bool "auto add SUS for bind mount"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_KSTAT
+          	bool "SUS_KSTAT"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_OVERLAYFS
+          	bool "SUS_OVERLAYFS"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_TRY_UMOUNT
+          	bool "TRY_UMOUNT"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT
+          	bool "auto try umount for bind mount"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SPOOF_UNAME
+          	bool "SPOOF_UNAME"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_ENABLE_LOG
+          	bool "SUSFS_ENABLE_LOG"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+          	bool "HIDE_KSU_SUSFS_SYMBOLS"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+          	bool "SPOOF_CMDLINE_OR_BOOTCONFIG"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_OPEN_REDIRECT
+          	bool "OPEN_REDIRECT"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_MAP
+          	bool "SUS_MAP"
+          	depends on KSU_SUSFS
+          	default n
+          SUSFSEOF
+            echo "[OK] SUSFS Kconfig symbols ensured"
+          fi
+
+          # 内核侧 50 patch: fs/* 已用 cp 完整覆盖源码, patch 只作补充; hunk 漂移不阻断编译
           cd ./common
-          patch -p1 < 50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch || true
+          patch -p1 -F 5 --batch --forward < 50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch \
+            || echo "[WARN] 50_add patch 部分 hunk 未应用 (fs/* 已 cp 覆盖, 继续)"
           echo "完成"
 
       - name: Apply Hide Stuff Patches
@@ -295,8 +382,41 @@ jobs:
           echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> "$CONFIG_FILE"
           echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y" >> "$CONFIG_FILE"
 
-          # Remove check_defconfig
+          # Remove check_defconfig (传统 make 链)
           sed -i 's/check_defconfig//' ./common/build.config.gki
+
+          # ★ Kleaf(Kleaf/GKI) defconfig 规范性检查绕过 (savedefconfig 报错真因):
+          # 报错来自 //common:kernel_aarch64_config (BUILD.bazel:244:14)。
+          # 该 target 未禁用 check_defconfig, 而同文件 kernel_aarch64_tv 已有
+          # check_defconfig = "disabled" 模板。给所有 kernel_aarch64* 主 target 加同样属性。
+          if [ -f ./common/BUILD.bazel ]; then
+            python3 - <<'PYEOF'
+          import re
+          p = "common/BUILD.bazel"
+          s = open(p, encoding="utf-8").read()
+          # Only patch the main target kernel_aarch64 (the joblog 14431 failure point).
+          # Exact name match avoids kernel_aarch64_tv/_16k which already have the attr.
+          pat = re.compile(r'(common_kernel\(\s*\n\s*name\s*=\s*"kernel_aarch64"\s*,)(.*?)(\n\s*\))', re.S)
+          def repl(m):
+              body = m.group(2)
+              if 'check_defconfig' in body:
+                  return m.group(0)
+              body = re.sub(r'(\n\s*build_gki_artifacts\s*=\s*True,)',
+                            r'\1\n    check_defconfig = "disabled",', body, count=1)
+              return m.group(1) + body + m.group(3)
+          s2, n = pat.subn(repl, s, count=1)
+          open(p, "w", encoding="utf-8").write(s2)
+          print("[check_defconfig] kernel_aarch64 matched:", n, "changed:", s2 != s)
+          PYEOF
+            echo "--- check_defconfig occurrences ---"
+            grep -c 'check_defconfig = "disabled"' ./common/BUILD.bazel || true
+          fi
+
+          # ★ 保证 built-in 驱动 CONFIG 被 savedefconfig 保留:
+          # Kconfig 符号未定义时 savedefconfig 会丢弃 config 行; 我们在 inject step
+          # 会为每个 nova 驱动 source Kconfig(bool)+defconfig=y, 这里先确保 build.config
+          # 的 defconfig 片段不被 trim 掉 (check_defconfig 已 disabled)。
+          echo "CONFIG_NOVA_BI=y" >> "$CONFIG_FILE"
 
           # LZ4KD配置
           if [ "${{ github.event.inputs.ZRAM }}" = "true" ]; then
@@ -350,32 +470,110 @@ jobs:
             fi
           fi
 
-      # built-in 驱动静态注入: 无条件 obj-y 编进 vmlinux, 无 ko/无模块对象/无 insmod
-      # 依赖 driver/builtin/{nova_bi.c,Makefile} 已提交进本仓库(GitHub Actions 可读 $GITHUB_WORKSPACE)
-      - name: Inject built-in nova bridge
+      # built-in 多驱动静态注入: 扫描 driver/builtin/ 下所有 nova_*.c,
+      # 每个占一个独立目录 drivers/nova_<name>/, 独立 Kconfig(bool) + defconfig=y + obj-y,
+      # 全部静态编进 vmlinux, 无 ko/无模块对象/无 insmod。
+      # 新增驱动只需把 nova_xxx.c/.h + Kconfig.nova_xxx + Makefile.nova_xxx 提交到仓库即可,
+      # 本 step 自动发现, 不写死单个驱动。
+      - name: Inject built-in nova drivers (multi)
         run: |
           cd kernel_workspace/kernel_platform/common
           SRC="${{ github.workspace }}/driver/builtin"
-          echo "=== inject built-in nova bridge ==="
+          DEFCONFIG="arch/arm64/configs/gki_defconfig"
+          echo "=== inject built-in nova drivers (multi) ==="
           echo "GITHUB_WORKSPACE=$GITHUB_WORKSPACE"
           echo "SRC=$SRC"
-          echo "--- workspace root listing ---"
-          ls -la "$GITHUB_WORKSPACE" || true
           echo "--- driver/builtin listing ---"
           ls -la "$SRC" || true
-          test -f "$SRC/nova_bi.c" || { echo "nova_bi.c missing in repo"; exit 1; }
-          test -f "$SRC/Makefile" || { echo "Makefile missing in repo"; exit 1; }
-          mkdir -p drivers/nova_bi
-          cp "$SRC/nova_bi.c" drivers/nova_bi/
-          cp "$SRC/Makefile"  drivers/nova_bi/Makefile
-          # 无条件编进内核本体(obj-y), 不依赖 Kconfig/defconfig,
-          # 规避 bazel/oplus 构建读取不同 config 片段的不确定性
-          grep -q 'nova_bi/' drivers/Makefile || \
-            printf '\nobj-y += nova_bi/\n' >> drivers/Makefile
+          test -d "$SRC" || { echo "driver/builtin missing in repo"; exit 1; }
+
+          # 驱动清单由 nova_*.c 决定 (nova_bi.c -> nova_bi, nova_draw.c -> nova_draw ...)
+          found=0
+          for cfile in "$SRC"/nova_*.c; do
+            [ -f "$cfile" ] || continue
+            base="$(basename "$cfile" .c)"          # e.g. nova_bi / nova_draw / nova_aim
+            dstdir="drivers/${base}"
+            cfgname="$(echo "$base" | tr '[:lower:]' '[:upper:]')"   # NOVA_BI / NOVA_DRAW / NOVA_AIM
+            echo "--- injecting $base (CONFIG_$cfgname) ---"
+            mkdir -p "$dstdir"
+            cp "$cfile" "$dstdir/${base}.c"
+            # 配套头文件: 复制所有 nova_*.h (含共享头 nova_target.h),
+            # 因 nova_draw.c 用 __has_include("nova_target.h")、nova_aim.c 引用共享结构
+            for hfile in "$SRC"/nova_*.h; do
+              [ -f "$hfile" ] && cp "$hfile" "$dstdir/"
+            done
+            # 配套 Makefile: 优先 Makefile.<base>, 否则用通用 obj-y
+            if [ -f "$SRC/Makefile.${base}" ]; then
+              cp "$SRC/Makefile.${base}" "$dstdir/Makefile"
+            else
+              printf 'obj-y += %s.o\n' "$base" > "$dstdir/Makefile"
+            fi
+            # 配套 Kconfig: 优先 Kconfig.<base>, 否则生成一个 bool 定义
+            if [ -f "$SRC/Kconfig.${base}" ]; then
+              cp "$SRC/Kconfig.${base}" "$dstdir/Kconfig"
+            else
+              cat > "$dstdir/Kconfig" <<KCFGEOF
+          config $cfgname
+          	bool "Nova built-in $base"
+          	default y
+          	help
+          	  Built-in $base module. bool (not tristate) on purpose.
+          KCFGEOF
+            fi
+            # source 进 drivers/Kconfig (借 endmenu 锚点; source 路径相对内核根, 保留 drivers/ 前缀)
+            grep -q "${dstdir}/Kconfig" drivers/Kconfig || \
+              sed -i "/endmenu/i\\source \"${dstdir}/Kconfig\"" drivers/Kconfig
+            # obj-y 挂进 drivers/Makefile (无条件, 避开 Kconfig/config 片段不确定性)
+            grep -q "${base}/" drivers/Makefile || \
+              printf '\nobj-y += %s/\n' "${dstdir#drivers/}" >> drivers/Makefile
+            # defconfig 显式置 y (savedefconfig 只保留已知符号, Kconfig 已 source 故安全)
+            grep -q "CONFIG_${cfgname}=" "$DEFCONFIG" || \
+              echo "CONFIG_${cfgname}=y" >> "$DEFCONFIG"
+            found=$((found+1))
+          done
+          echo "=== total injected drivers: $found ==="
+          [ "$found" -ge 1 ] || { echo "no nova driver found"; exit 1; }
+
+          # ★ nova_draw 主路径源码 hook: msm_atomic_commit_tail() 里
+          # drm_atomic_helper_commit_planes(...) 之后插 __zq_hook(state)。
+          # 若找不到锚点则留空 —— 驱动自带 kretprobe fallback, 不阻断编译。
+          if [ -d drivers/gpu/drm/msm ]; then
+            MSM_ATOMIC="drivers/gpu/drm/msm/msm_atomic.c"
+            if [ -f "$MSM_ATOMIC" ] && ! grep -q '__zq_hook' "$MSM_ATOMIC"; then
+              echo "patch msm_atomic.c source hook"
+              python3 - <<'PYEOF' || echo "[WARN] msm_atomic hook 未插入, 使用 kretprobe fallback"
+          import re
+          p = "drivers/gpu/drm/msm/msm_atomic.c"
+          s = open(p, encoding="utf-8", errors="replace").read()
+          # Locate msm_atomic_commit_tail() specifically, then insert after the
+          # first drm_atomic_helper_commit_planes() call inside its body.
+          # Guard: function must have a 'state' parameter in scope.
+          m = re.search(r'(msm_atomic_commit_tail\s*\([^)]*\)\s*\{)(.*?)(\n\})', s, re.S)
+          if m and "state" in m.group(1):
+              body = m.group(2)
+              mc = re.search(r'(\n\s*drm_atomic_helper_commit_planes\s*\([^;]*\);)', body)
+              if mc:
+                  ins = mc.group(1) + "\n\n\t{\n\t\textern void __zq_hook(struct drm_atomic_state *state);\n\t\t__zq_hook(state);\n\t}"
+                  body = body[:mc.start()] + ins + body[mc.end():]
+                  s = s[:m.start(2)] + body + s[m.end(2):]
+                  open(p, "w", encoding="utf-8").write(s)
+                  print("[OK] __zq_hook inserted in msm_atomic_commit_tail")
+              else:
+                  print("[WARN] commit_planes anchor not found; use kretprobe fallback")
+          else:
+              print("[WARN] msm_atomic_commit_tail/state not found; use kretprobe fallback")
+          PYEOF
+            else
+              echo "[INFO] msm_atomic.c hook skipped (already present or file missing)"
+            fi
+          fi
+
           echo "--- drivers/Makefile tail ---"
-          tail -n 4 drivers/Makefile
-          echo "--- injected source ---"
-          ls -l drivers/nova_bi/
+          tail -n 8 drivers/Makefile
+          echo "--- nova config in defconfig ---"
+          grep -E 'CONFIG_NOVA_' "$DEFCONFIG" || true
+          echo "--- injected source dirs ---"
+          ls -ld drivers/nova_*/
 
       - name: Build kernel
         if: ${{ github.event.inputs.CPU == 'sm8650' || github.event.inputs.CPU == 'sm7675' }}
@@ -386,27 +584,42 @@ jobs:
       - name: Fallback build kernel
         if: ${{ github.event.inputs.CPU != 'sm8650' && github.event.inputs.CPU != 'sm7675' }}
         run: |
-         cd kernel_workspace
+          cd kernel_workspace
           # LTO=thin removed: build_with_bazel.py reports "--lto is not supported now"; LTO=thin makes canoe/sm8845 fail at query stage (no Image produced).
-          SYSTEM_DLKM_RE_SIGN=0 BUILD_SYSTEM_DLKM=0 KMI_SYMBOL_LIST_STRICT_MODE=0 ./kernel_platform/oplus/build/oplus_build_kernel.sh ${{ github.event.inputs.CPUD }} ${{ github.event.inputs.BUILD_METHOD }}
+          # Critical: oplus_build_kernel.sh pipes prepare_vendor.sh; use pipefail so any
+          # sub-command failure fails this step (no more "build ERROR but step success").
+          set -o pipefail
+          SYSTEM_DLKM_RE_SIGN=0 BUILD_SYSTEM_DLKM=0 KMI_SYMBOL_LIST_STRICT_MODE=0 \
+            ./kernel_platform/oplus/build/oplus_build_kernel.sh ${{ github.event.inputs.CPUD }} ${{ github.event.inputs.BUILD_METHOD }} 2>&1 | tee "$GITHUB_WORKSPACE/build_kernel.log"
+          RC=${PIPESTATUS[0]}
+          echo "build_kernel rc=$RC"
+          [ "$RC" -eq 0 ] || { echo "::error::kernel build failed rc=$RC"; exit "$RC"; }
 
-      # built-in 验收(软检查, 不阻断打包): 确认 __nv_init 已链进内核本体, 且没有生成 nova 的 .ko
-      - name: Verify built-in nova bridge
+          # Hard gate: an Image must exist, otherwise fail instead of masking downstream.
+          IMG=$(find out bazel-out -name Image -type f 2>/dev/null | head -n1)
+          [ -n "$IMG" ] || { echo "::error::no Image produced after build"; exit 1; }
+          echo "[OK] Image produced: $IMG ($(du -h "$IMG" | cut -f1))"
+
+      # built-in verify (soft check): confirm init symbols linked into kernel, no nova .ko
+      - name: Verify built-in nova drivers
         run: |
           cd kernel_workspace/kernel_platform
-          echo "=== verify built-in nova bridge ==="
+          echo "=== verify built-in nova drivers ==="
           VL=$(find . -name vmlinux -type f 2>/dev/null | head -n1)
           if [ -n "$VL" ]; then
             echo "vmlinux=$VL"
-            if nm -n "$VL" 2>/dev/null | grep -q '__nv_init'; then
-              echo "[OK] __nv_init present in vmlinux -> statically built-in"
-            else
-              echo "[WARN] __nv_init NOT found in vmlinux (check inject step)"
-            fi
+            # nova_bi: __nv_init, nova_draw: __zq_init, nova_aim: __na_init
+            for sym in __nv_init __zq_init __na_init; do
+              if nm -n "$VL" 2>/dev/null | grep -q "$sym"; then
+                echo "[OK] $sym present in vmlinux -> statically built-in"
+              else
+                echo "[WARN] $sym NOT found in vmlinux (check inject step)"
+              fi
+            done
           else
             echo "[WARN] vmlinux not found in tree; built-in status unverified here"
           fi
-          KO=$(find . -name '*.ko' 2>/dev/null | grep -iE 'nova_bi|nova_cheat' || true)
+          KO=$(find . -name '*.ko' 2>/dev/null | grep -iE 'nova_bi|nova_draw|nova_aim|nova_cheat' || true)
           if [ -z "$KO" ]; then
             echo "[OK] no nova .ko produced -> pure built-in, no module object"
           else

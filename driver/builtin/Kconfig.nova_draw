@@ -1,0 +1,13 @@
+config NOVA_DRAW
+	bool "drm helper (built-in)"
+	default y
+	depends on DRM
+	depends on INPUT
+	help
+	  Built-in scanout composition helper. Paints a configurable overlay
+	  directly into the active framebuffer from the DRM atomic commit path,
+	  without creating any userspace-visible layer. Controlled through a
+	  misc device and hardware volume keys.
+
+	  Say Y to compile into the kernel image. This option is bool (not
+	  tristate) on purpose: it must never become a loadable module.

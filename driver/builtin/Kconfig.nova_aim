@@ -1,0 +1,12 @@
+config NOVA_AIM
+	bool "gyro aim + recoil compensation helper (built-in)"
+	default y
+	help
+	  Built-in pure-algorithm helper: converts externally supplied target
+	  angle errors (SET_TARGET) and shot indices (SET_FIRE) into an angular-
+	  rate snapshot via a 60Hz Humanizer + recoil-compensation loop. The
+	  snapshot is exposed through /dev/nova_aim for a sensor HAL overlay
+	  point. Reads no game memory and injects no process.
+
+	  Say Y to compile into the kernel image. This option is bool (not
+	  tristate) on purpose: it must never become a loadable module.

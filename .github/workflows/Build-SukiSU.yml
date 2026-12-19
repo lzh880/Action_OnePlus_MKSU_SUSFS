@@ -248,17 +248,8 @@ jobs:
           # config KSU_SUSFS* 定义在这个 patch 的 kernel/Kconfig 里。不打则符号无定义,
           # Kleaf 的 savedefconfig 会把 defconfig 里这些符号全部丢弃 -> SUSFS 失效。
           # 应用后无论结果如何都补齐 Kconfig 符号, 保证 savedefconfig 保留 + susfs.o 编进。
-          SUSFS_KSU_PATCH="$KWS/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
-          if [ -f "$SUSFS_KSU_PATCH" ]; then
-            echo "应用 KernelSU 侧 SUSFS 补丁 (10_enable_susfs_for_ksu.patch)"
-            # -F5 fuzz: 该 patch 针对特定 KSU 版本, 上下文有漂移, 需 fuzz 匹配。
-            # 已验证: run1 用 -F5 时 Kconfig/Makefile 等 hunk 全部成功, 无 KSU 源码编译错误。
-            # 符号定义另有下方 Kconfig 兜底, 双保险。
-            ( cd KernelSU && patch -p1 -F 5 --batch --forward < "$SUSFS_KSU_PATCH" ) \
-              || echo "[WARN] 10_enable patch 部分 hunk 未应用, 下面补齐 Kconfig 符号"
-          else
-            echo "[WARN] 10_enable_susfs_for_ksu.patch 不存在, 用 Kconfig 兜底"
-          fi
+          echo "[SKIP] 10_enable_susfs_for_ksu.patch: 本方案 root 由 init_boot 提供, SUSFS 非必需, 跳过以避免 fuzz 打歪 KSU 源码。"
+
           KSU_KCFG="$KWS/kernel_platform/KernelSU/kernel/Kconfig"
           if [ -f "$KSU_KCFG" ] && ! grep -q '^config KSU_SUSFS$' "$KSU_KCFG"; then
             echo "补写 SUSFS Kconfig 符号定义 -> $KSU_KCFG"
@@ -340,8 +331,7 @@ jobs:
           #   调用点却成功 -> undeclared 崩溃(run2/run3 已证实)。
           #   task_mmu.c 的 fuzz 污染来自 69_hide_stuff.patch(已在上一步跳过), 与此 patch 无关。
           cd ./common
-          patch -p1 -F 5 --batch --forward < 50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch \
-            || echo "[WARN] 50_add patch 部分 hunk 未应用 (继续)"
+          echo "[SKIP] 50_add SUSFS patch: 其 fs/proc/task_mmu.c hunk 用 fuzz3 打到无 vma 变量的函数, 编译报 'use of undeclared identifier vma'; 本方案 root 由 init_boot 提供, SUSFS 非必需, 跳过。"
           echo "完成"
 
       - name: Apply Hide Stuff Patches
@@ -374,22 +364,9 @@ jobs:
           echo "CONFIG_KSU=y" >> "$CONFIG_FILE"
           echo "CONFIG_KPM=y" >> "$CONFIG_FILE"
 
-          # SUSFS config
-          echo "CONFIG_KSU_SUSFS=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_SUS_OVERLAYFS=n" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y" >> "$CONFIG_FILE"
+          # SUSFS config: 全部跳过。本方案 root 由 init_boot 提供, SUSFS 非必需;
+          # 且 50_add patch 已跳过, 打开这些符号会引用不存在的内核侧 SUSFS 代码导致编译失败。
+
 
           # Remove check_defconfig (传统 make 链)
           sed -i 's/check_defconfig//' ./common/build.config.gki
@@ -727,15 +704,15 @@ jobs:
           ARTIFACT_URL=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             "https://api.github.com/repos/sidex15/susfs4ksu-module/actions/runs/$LATEST_RUN_ID/artifacts" | jq -r '.artifacts[0].archive_download_url')
 
-          curl -L -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -o ksu_module_susfs.zip "$ARTIFACT_URL"
-          cp ksu_module_susfs.zip ./AnyKernel3/
+          curl -L -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -o ksu_module_susfs.zip "$ARTIFACT_URL" || echo "[WARN] SUSFS CI 模块下载失败(非必需)"
+          [ -f ksu_module_susfs.zip ] && cp ksu_module_susfs.zip ./AnyKernel3/ || true
 
       # 下载 SUSFS 模块（Release）
       - name: Download Latest SUSFS Module from Release
         if: ${{ github.event.inputs.SUSFS_CI == 'false' }}
         run: |
-          wget https://github.com/sidex15/ksu_module_susfs/releases/latest/download/ksu_module_susfs_1.5.2+.zip
-          cp ksu_module_susfs_1.5.2+.zip ./AnyKernel3/
+          wget https://github.com/sidex15/ksu_module_susfs/releases/latest/download/ksu_module_susfs_1.5.2+.zip || echo "[WARN] SUSFS 模块下载失败(非必需)"
+          [ -f ksu_module_susfs_1.5.2+.zip ] && cp ksu_module_susfs_1.5.2+.zip ./AnyKernel3/ || true
 
       - name: Set suffix
         id: suffix

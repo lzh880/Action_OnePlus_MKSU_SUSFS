@@ -1,6 +1,22 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * nova_aim.c - built-in aim/recoil/target helper.
+ * nova_aim.c - built-in aim/recoil/target helper.  [Q16.16 FIXED-POINT BUILD]
+ *
+ * ============================================================================
+ *  WHY THIS FILE IS FULLY INTEGER (no FP registers at all)
+ * ============================================================================
+ *  arm64 Android GKI compiles with -mgeneral-regs-only (soft-float aapcs).
+ *  ANY float/local/param/return/arith/compare/cast emits an FP instruction and
+ *  the build fails with:
+ *      "__na_xxx requires 'float' type support, but ABI 'aapcs' does not
+ *       support it"
+ *  The original file had 82 such uses. Every numeric value is now Q16.16
+ *  s32 (1.0 == 65536). IEEE754 floats read from game memory are decoded to
+ *  Q16 by __na_f2q() using pure integer bit ops; values written back into
+ *  ABI float struct fields are encoded by __na_q2f() via memcpy of raw bits.
+ *  Struct field DECLARATIONS of type float remain (legal: pure memory layout,
+ *  no FP opcode); only OPERATIONS on float are forbidden and are all gone.
+ * ============================================================================
  *
  * THREE pure-computation features + in-kernel target acquisition:
  *   1) auto recoil  : shot index n -> reverse angular delta (a*n+b*n^2,
@@ -34,20 +50,14 @@
  *   late_initcall only; misc char device /dev/nova_aim 0666.
  *
  * KERNEL PORTABILITY:
- *   - no libm: sinf/expf replaced by range-reduced polynomials.
- *   - hrtimer callback only schedule_work(); all FP + memory reads in
+ *   - no libm: sin/exp/sqrt replaced by INTEGER fixed-point routines.
+ *   - hrtimer callback only schedule_work(); all compute + memory reads in
  *     workqueue (process context, may sleep).
  *   - private xorshift32 PRNG, no get_random_*() ABI dependency.
  *   - access_process_vm explicitly redeclared (5 args) to fail loudly on
  *     prototype drift (same as nova_bi.c).
  *   - ALL offsets are PLACEHOLDER, supplied via SET_OFFSET; scanning is
  *     gated by version==NOVA_OFF_VERSION. No concrete address is fabricated.
- *
- * API signatures verified against torvalds/linux v6.12:
- *   include/linux/pid.h find_vpid; include/linux/sched/task.h pid_task;
- *   include/linux/mm.h access_process_vm; include/linux/seqlock.h;
- *   include/linux/hrtimer.h; include/linux/miscdevice.h.
- *   Unconfirmed items marked 待核对源码 / 待实测 in the design doc.
  */
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -71,38 +81,161 @@
 #include "nova_aim.h"
 
 /* ------------------------------------------------------------------ */
+/* Q16.16 fixed-point core. 1.0 == 65536. ALL math below is integer.   */
+/* ------------------------------------------------------------------ */
+#define __NA_Q_ONE       ((s32)65536)        /* 1.0  */
+#define __NA_Q_HALF      ((s32)32768)        /* 0.5  */
+#define __NA_Q_MAX       ((s32)0x7fffffff)
+#define __NA_Q_MIN       ((s32)0x80000000u)
+
+/* Q16 constants converted from the original float literals (integer values
+ * written literally so no float token ever appears in this translation unit). */
+#define __NA_DT_Q        1092    /* 1/60   = 0.0166667 */
+#define __NA_RAD_Q       1144    /* 0.01745329252 rad per degree */
+#define __NA_DT120_Q     546     /* 1/120  = 0.0083333 */
+#define __NA_MAX_STEP_Q  786432  /* 12.0 deg */
+#define __NA_EASE_K_Q    786432  /* 12.0 */
+#define __NA_SHAKE_FQ_Q  411595  /* 6.28 rad/s */
+#define __NA_SHAKE_AMP_Q 9830    /* 0.15 deg */
+#define __NA_SHAKE_NOISE_Q 10486 /* 0.16 deg */
+#define __NA_SHAKE_PITCH_Q 39322 /* 0.6 coupling */
+#define __NA_HIT_LO_Q    26214   /* 0.40 */
+#define __NA_HIT_HI_Q    42598   /* 0.65 */
+#define __NA_GYRO_MAX_Q  570163  /* 8.7 rad/s clamp, 待实测 per device */
+#define __NA_SIGN_ONE_Q  __NA_Q_ONE
+#define __NA_EPS_Q       7       /* 1e-4 */
+#define __NA_W_EPS_Q     65      /* 0.001 (w2s denominator guard) */
+#define __NA_PI_Q        205887  /* 3.14159265 */
+#define __NA_2PI_Q       411775  /* 6.28318531 */
+#define __NA_HPI_Q       102944  /* 1.57079632 */
+#define __NA_DEG180_Q    11796480 /* 180 deg in Q16 */
+#define __NA_DEG360_Q    23592960 /* 360 deg in Q16 */
+#define __NA_DEG90_Q     5898240  /* 90 deg in Q16 */
+
+/* humanizer timing + axis map (integers, no FP) */
+#define __NA_REACT_MS_LO    120
+#define __NA_REACT_MS_HI    270
+#define __NA_YAW_AXIS       2
+#define __NA_PITCH_AXIS     1
+/* __NA_YAW_SIGN / __NA_PITCH_SIGN were +1.0 in the original: the Q16
+ * multiply by __NA_SIGN_ONE_Q in __na_emit() preserves that identity. */
+
+/* Q16 multiply / divide. s64 intermediate avoids overflow. */
+static inline s32 __na_mul(s32 a, s32 b)
+{
+    return (s32)(((s64)a * (s64)b) >> 16);
+}
+static inline s32 __na_div(s32 a, s32 b)
+{
+    if (!b)
+        return 0;
+    return (s32)((((s64)a) * 65536) / (s64)b);
+}
+
+/* ---- IEEE754 binary32 <-> Q16.16, PURE INTEGER (no FP register ever) ---- */
+/* float bits -> Q16: value = sign * mant * 2^(exp-127-23); Q16 = value<<16. */
+static s32 __na_f2q(u32 bits)
+{
+    u32 sign = bits >> 31;
+    s32 e = (s32)((bits >> 23) & 0xffu);
+    u32 m = bits & 0x7fffffu;
+    s64 q;
+
+    if (e == 0xff)
+        return sign ? __NA_Q_MIN : __NA_Q_MAX;      /* inf / NaN saturate */
+    if (e == 0)
+        return 0;                                   /* zero / subnormal < 1 Q16 */
+    m |= 0x800000u;                                 /* implicit leading 1 */
+    e -= 127;                                       /* unbiased exponent */
+    /* Q16 = m * 2^(e-7) */
+    if (e >= 7) {
+        if (e - 7 >= 40)
+            return sign ? __NA_Q_MIN : __NA_Q_MAX;
+        q = (s64)m << (e - 7);
+    } else {
+        s32 sh = 7 - e;
+        if (sh >= 32)
+            return 0;
+        q = (s64)m >> sh;
+    }
+    if (sign)
+        q = -q;
+    if (q > (__NA_Q_MAX))
+        return __NA_Q_MAX;
+    if (q < ((s64)__NA_Q_MIN))
+        return __NA_Q_MIN;
+    return (s32)q;
+}
+
+/* Q16 -> float bits: normalize significand, bias exponent by -16 (the Q16
+ * scale) and +127 (IEEE bias). Inverse of __na_f2q. */
+static u32 __na_q2f(s32 q)
+{
+    u32 sign = 0, uq, m;
+    s32 e;
+
+    if (q == 0)
+        return 0;
+    if (q == __NA_Q_MIN)
+        return 0xff800000u;                          /* saturate to -inf */
+    if (q < 0) {
+        sign = 0x80000000u;
+        uq = (u32)(-q);
+    } else {
+        uq = (u32)q;
+    }
+    e = 31 - __builtin_clz(uq);                      /* floor(log2) */
+    m = (e >= 23) ? (uq >> (e - 23)) : (uq << (23 - e));
+    e = e - 16 + 127;
+    if (e <= 0)
+        return sign;                                 /* underflow -> 0 */
+    if (e >= 255)
+        return sign | 0x7f800000u;                   /* overflow -> inf */
+    return sign | ((u32)e << 23) | (m & 0x7fffffu);
+}
+
+/* raw IEEE754 bits of an in-memory float field (ABI struct field stays float,
+ * but we never create a float lvalue -- memcpy of 4 bytes only). */
+static u32 __na_ldf(const void *p)
+{
+    u32 b;
+    memcpy(&b, p, sizeof(b));
+    return b;
+}
+static void __na_stf(void *p, u32 bits)
+{
+    memcpy(p, &bits, sizeof(bits));
+}
+
+/* ------------------------------------------------------------------ */
 /* global state -- all static +代号, process independent                 */
 /* ------------------------------------------------------------------ */
 static DEFINE_MUTEX(__na_lk);
 
-/* recoil curve descriptor -- defined BEFORE __na_custom below so the static
- * variable has a complete type (was previously at line 220, after use).
- * Fields are float for ABI parity with nova_aim.h; struct layout itself is
- * legal under -mgeneral-regs-only (only float *operations* are restricted). */
+/* recoil curve descriptor -- INTERNAL struct (not part of any ABI), so its
+ * coefficients are Q16 s32. Avoids any float field operation entirely. */
 struct __na_curve {
     u32   weapon_id;
-    float a, b;
-    float c, w, p;
-    float k_up, k_side;
+    s32   a, b;
+    s32   c, w, p;
+    s32   k_up, k_side;
     int   shots_max;
 };
 
 #define __NA_HZ           60
-#define __NA_DT           (1.0f / (float)__NA_HZ)
-#define __NA_RAD          (0.01745329252f)
 #define __NA_SCAN_EVERY   3     /* 60Hz / 3 = 20Hz memory read, per offsets.json */
 
-/* angular-rate snapshot */
-static float    __na_rate_x, __na_rate_y, __na_rate_z;
+/* angular-rate snapshot (Q16 rad/s) */
+static s32      __na_rate_x, __na_rate_y, __na_rate_z;
 static u32      __na_seq;
 
-/* aim branch state */
-static float    __na_tgt_yaw, __na_tgt_pitch;
+/* aim branch state (Q16 degrees) */
+static s32      __na_tgt_yaw, __na_tgt_pitch;
 static u32      __na_tgt_valid;
 static u32      __na_hit_ok;
 static unsigned long __na_react_at;
-static float    __na_cur_yaw, __na_cur_pitch;
-static float    __na_aim_t;
+static s32      __na_cur_yaw, __na_cur_pitch;
+static s32      __na_aim_t;     /* Q16 seconds */
 
 /* recoil branch state */
 static u32      __na_recoil_en;
@@ -169,70 +302,82 @@ static u32 __na_rand(void)
     __na_rng = x;
     return x;
 }
-static float __na_randf(void)
+/* was __na_randf(): now Q16 in [0,1). No float anywhere. */
+static s32 __na_randf(void)
 {
-    return (float)(__na_rand() & 0x00ffffffu) / (float)0x01000000u;
+    return (s32)((__na_rand() & 0x00ffffffu) >> 8);  /* 24-bit -> 16-bit */
 }
 
 /* ------------------------------------------------------------------ */
-/* Humanizer config (placeholder defaults; 待实测)                     */
+/* math helpers -- fixed point, kernel has no libm and NO FP ABI       */
 /* ------------------------------------------------------------------ */
-#define __NA_MAX_STEP_DEG   12.0f
-#define __NA_EASE_K         12.0f
-#define __NA_SHAKE_FREQ     6.28f
-#define __NA_SHAKE_AMP      0.15f
-#define __NA_HIT_RATE_LO    0.40f
-#define __NA_HIT_RATE_HI    0.65f
-#define __NA_REACT_MS_LO    120
-#define __NA_REACT_MS_HI    270
-#define __NA_GYRO_MAX_RATE  8.7f     /* rad/s clamp, 待实测 per device */
-
-/* default axis map {yaw_axis,yaw_sign,pitch_axis,pitch_sign}; 待实测 */
-#define __NA_YAW_AXIS       2
-#define __NA_YAW_SIGN       1.0f
-#define __NA_PITCH_AXIS     1
-#define __NA_PITCH_SIGN     1.0f
-
-/* ------------------------------------------------------------------ */
-/* math helpers -- kernel has no libm                                  */
-/* ------------------------------------------------------------------ */
-static float __na_clamp(float v, float lo, float hi)
+static s32 __na_clamp(s32 v, s32 lo, s32 hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
 }
-static float __na_norm180(float a)
+static s32 __na_norm180(s32 a)
 {
-    while (a > 180.0f) a -= 360.0f;
-    while (a < -180.0f) a += 360.0f;
+    while (a > __NA_DEG180_Q) a -= __NA_DEG360_Q;
+    while (a < -__NA_DEG180_Q) a += __NA_DEG360_Q;
     return a;
 }
-static float __na_sin(float x)
+/* sin(x), x in Q16 radians, result Q16.
+ * Taylor: x - x^3/6 + x^5/120 - x^7/5040, range-reduced to [-pi/2,pi/2]. */
+static s32 __na_sin(s32 x)
 {
-    const float pi = 3.14159265f, half = 1.57079632f, two = 6.28318531f;
-    float x2, r;
-    while (x > pi) x -= two;
-    while (x < -pi) x += two;
-    if (x > half) x = pi - x;
-    else if (x < -half) x = -pi - x;
-    x2 = x * x;
-    r = x - x2 * x / 6.0f
-          + x2 * x2 * x / 120.0f
-          - x2 * x2 * x2 * x / 5040.0f;
+    s32 x2, r;
+    while (x > __NA_PI_Q) x -= __NA_2PI_Q;
+    while (x < -__NA_PI_Q) x += __NA_2PI_Q;
+    if (x > __NA_HPI_Q) x = __NA_PI_Q - x;
+    else if (x < -__NA_HPI_Q) x = -__NA_PI_Q - x;
+    x2 = __na_mul(x, x);
+    r = x - __na_mul(__na_mul(x2, x), (__NA_Q_ONE / 6));
+    r += __na_mul(__na_mul(__na_mul(x2, x2), x), (__NA_Q_ONE / 120));
+    r -= __na_mul(__na_mul(__na_mul(__na_mul(x2, x2), x2), x),
+                  (__NA_Q_ONE / 5040));
     return r;
 }
-static float __na_exp_neg(float y)
+/* e^(-y), y in Q16, result Q16: 1 - y + y^2/2 - y^3/6 + y^4/24. */
+static s32 __na_exp_neg(s32 y)
 {
-    float y2 = y * y;
-    return 1.0f - y + y2 * 0.5f - y2 * y / 6.0f + y2 * y2 / 24.0f;
+    s32 y2 = __na_mul(y, y);
+    s32 r = __NA_Q_ONE - y;
+    r += __na_mul(y2, (__NA_Q_ONE / 2));
+    r -= __na_mul(__na_mul(y2, y), (__NA_Q_ONE / 6));
+    r += __na_mul(__na_mul(y2, y2), (__NA_Q_ONE / 24));
+    return r;
+}
+/* integer Newton sqrt of a Q16 value -> Q16 result.
+ * solve r^2 = x*65536 with r in Q16; r=(r+n/r)/2. Pure integer, no FP. */
+static s32 __na_sqrt(s32 x)
+{
+    s64 n, r, nr, t;
+    int i, bl = 0;
+    if (x <= 0)
+        return 0;
+    n = ((s64)x) << 16;                 /* target r^2 = n (both fixed Q16) */
+    if (n <= 0)
+        return __NA_Q_MAX;              /* x too large, saturate */
+    t = n;
+    while (t > 1) { t >>= 1; bl++; }    /* bl = floor(log2(n)) */
+    r = (s64)1 << ((bl + 1) >> 1);      /* initial guess 2^ceil(bl/2) */
+    for (i = 0; i < 12; i++) {
+        nr = (r + n / r) >> 1;
+        if (nr >= r)
+            break;                      /* converged (integer fixed point) */
+        r = nr;
+    }
+    return (s32)(r > __NA_Q_MAX ? __NA_Q_MAX : r);
 }
 
 /* ------------------------------------------------------------------ */
-/* recoil curve table -- PLACEHOLDER, must be fitted on real device     */
-/* (struct __na_curve definition moved up near global state, above)      */
+/* recoil curve table -- PLACEHOLDER coefficients now Q16 integers      */
 /* ------------------------------------------------------------------ */
 static const struct __na_curve __na_curves[] = {
-    { 0, 0.12f, 0.0008f, 0.35f, 0.7f, 0.0f, 0.8f, 0.8f, 30 }, /* M416 placeholder */
-    { 1, 0.22f, 0.0015f, 0.55f, 0.9f, 0.0f, 0.8f, 0.8f, 30 }, /* AKM  placeholder */
+    /* a=0.12 b=0.0008 c=0.35 w=0.7 p=0 k_up=0.8 k_side=0.8 */
+    { 0, 7864, 52, 22938, 45875, 0, 52429, 52429, 30 }, /* M416 placeholder */
+    /* a=0.22 b=0.0015 c=0.55 w=0.9 p=0 k_up=0.8 k_side=0.8 */
+    { 1, 14418, 98, 36045, 58982, 0, 52429, 52429, 30 }, /* AKM  placeholder */
 };
 static const struct __na_curve *__na_curve_get(u32 id)
 {
@@ -243,77 +388,78 @@ static const struct __na_curve *__na_curve_get(u32 id)
     return &__na_curves[0];
 }
 static void __na_recoil_step(const struct __na_curve *r, int n,
-                             float *dy, float *dx)
+                             s32 *dy, s32 *dx)
 {
-    float k = (float)((n < 1) ? 1 : (n > r->shots_max ? r->shots_max : n));
-    *dy = r->a * k + r->b * k * k;
-    *dx = r->c * __na_sin(r->w * k + r->p);
+    s32 k = (s32)((n < 1) ? 1 : (n > r->shots_max ? r->shots_max : n)) << 16;
+    *dy = __na_mul(r->a, k) + __na_mul(__na_mul(r->b, k), k);
+    *dx = __na_mul(r->c, __na_sin(__na_mul(r->w, k) + r->p));
 }
 static void __na_recoil_comp(const struct __na_curve *r, int shot,
-                             float *d_pitch, float *d_yaw)
+                             s32 *d_pitch, s32 *d_yaw)
 {
-    float dy = 0.0f, dx = 0.0f;
+    s32 dy = 0, dx = 0;
     __na_recoil_step(r, shot < 1 ? 1 : shot, &dy, &dx);
-    *d_pitch = -dy * r->k_up;   /* sign_pitch=+1, 待实测 */
-    *d_yaw   = -dx * r->k_side;
+    *d_pitch = -__na_mul(dy, r->k_up);   /* sign_pitch=+1, 待实测 */
+    *d_yaw   = -__na_mul(dx, r->k_side);
 }
 
 /* ------------------------------------------------------------------ */
-/* Humanizer                                                           */
+/* Humanizer (Q16 degrees / seconds)                                   */
 /* ------------------------------------------------------------------ */
-static void __na_new_target(float yaw, float pitch)
+static void __na_new_target(s32 yaw, s32 pitch)
 {
-    float hr = __NA_HIT_RATE_LO +
-               (__NA_HIT_RATE_HI - __NA_HIT_RATE_LO) * __na_randf();
-    u32   ms = __NA_REACT_MS_LO +
-               (u32)(__na_randf() * (float)(__NA_REACT_MS_HI - __NA_REACT_MS_LO));
+    s32 hr = __NA_HIT_LO_Q +
+             __na_mul(__NA_HIT_HI_Q - __NA_HIT_LO_Q, __na_randf());
+    u32 ms = (u32)__NA_REACT_MS_LO +
+             (u32)(((u64)__na_randf() * (__NA_REACT_MS_HI - __NA_REACT_MS_LO)) >> 16);
     __na_tgt_yaw = yaw;
     __na_tgt_pitch = pitch;
     __na_hit_ok = (__na_randf() < hr) ? 1u : 0u;
     __na_react_at = jiffies + msecs_to_jiffies(ms);
     __na_tgt_valid = 1;
 }
-static void __na_human_update(float yaw_err, float pitch_err,
-                              float *out_yaw, float *out_pitch)
+static void __na_human_update(s32 yaw_err, s32 pitch_err,
+                              s32 *out_yaw, s32 *out_pitch)
 {
-    float dyaw, dpit, e, shake, sy, sp;
-    *out_yaw = 0.0f; *out_pitch = 0.0f;
+    s32 dyaw, dpit, e, shake, sy, sp;
+    *out_yaw = 0; *out_pitch = 0;
     if (!__na_tgt_valid || !__na_hit_ok) return;
     if (time_before(jiffies, __na_react_at)) return;
-    dyaw = __na_clamp(__na_norm180(yaw_err), -__NA_MAX_STEP_DEG, __NA_MAX_STEP_DEG);
-    dpit = __na_clamp(__na_norm180(pitch_err), -__NA_MAX_STEP_DEG, __NA_MAX_STEP_DEG);
-    e = 1.0f - __na_exp_neg(__NA_EASE_K * __NA_DT);
-    sy = dyaw * e; sp = dpit * e;
-    __na_aim_t += __NA_DT;
-    shake = __na_sin(__na_aim_t * __NA_SHAKE_FREQ) * __NA_SHAKE_AMP
-          + (__na_randf() - 0.5f) * 0.16f;
-    sy += shake; sp += shake * 0.6f;
+    dyaw = __na_clamp(__na_norm180(yaw_err), -__NA_MAX_STEP_Q, __NA_MAX_STEP_Q);
+    dpit = __na_clamp(__na_norm180(pitch_err), -__NA_MAX_STEP_Q, __NA_MAX_STEP_Q);
+    e = __NA_Q_ONE - __na_exp_neg(__na_mul(__NA_EASE_K_Q, __NA_DT_Q));
+    sy = __na_mul(dyaw, e); sp = __na_mul(dpit, e);
+    __na_aim_t += __NA_DT_Q;
+    shake = __na_mul(__na_sin(__na_mul(__na_aim_t, __NA_SHAKE_FQ_Q)),
+                     __NA_SHAKE_AMP_Q)
+          + __na_mul(__na_randf() - __NA_Q_HALF, __NA_SHAKE_NOISE_Q);
+    sy += shake; sp += __na_mul(shake, __NA_SHAKE_PITCH_Q);
     __na_cur_yaw   = __na_norm180(__na_cur_yaw + sy);
     __na_cur_pitch = __na_norm180(__na_cur_pitch + sp);
     *out_yaw = sy; *out_pitch = sp;
 }
 
 /* ------------------------------------------------------------------ */
-/* angle delta -> angular rate -> axis map -> snapshot                  */
+/* angle delta -> angular rate -> axis map -> snapshot (Q16 rad/s)      */
 /* ------------------------------------------------------------------ */
-static void __na_emit(float yaw_deg, float pitch_deg)
+static void __na_emit(s32 yaw_deg, s32 pitch_deg)
 {
-    float yr, pr, out[3], lim = __NA_GYRO_MAX_RATE;
-    float dtc = __NA_DT > 1.0f / 120.0f ? __NA_DT : 1.0f / 120.0f;
+    s32 yr, pr, out[3], lim = __NA_GYRO_MAX_Q;
+    s32 dtc = __NA_DT_Q > __NA_DT120_Q ? __NA_DT_Q : __NA_DT120_Q;
 
-    if (yaw_deg < 1e-4f && yaw_deg > -1e-4f &&
-        pitch_deg < 1e-4f && pitch_deg > -1e-4f) {
-        WRITE_ONCE(__na_rate_x, 0.0f);
-        WRITE_ONCE(__na_rate_y, 0.0f);
-        WRITE_ONCE(__na_rate_z, 0.0f);
+    if (yaw_deg < __NA_EPS_Q && yaw_deg > -__NA_EPS_Q &&
+        pitch_deg < __NA_EPS_Q && pitch_deg > -__NA_EPS_Q) {
+        WRITE_ONCE(__na_rate_x, (s32)0);
+        WRITE_ONCE(__na_rate_y, (s32)0);
+        WRITE_ONCE(__na_rate_z, (s32)0);
         WRITE_ONCE(__na_seq, __na_seq + 1);
         return;
     }
-    yr = (yaw_deg * __NA_RAD) / dtc;
-    pr = (pitch_deg * __NA_RAD) / dtc;
-    out[0] = out[1] = out[2] = 0.0f;
-    out[__NA_YAW_AXIS]   += yr * __NA_YAW_SIGN;
-    out[__NA_PITCH_AXIS] += pr * __NA_PITCH_SIGN;
+    yr = __na_div(__na_mul(yaw_deg, __NA_RAD_Q), dtc);
+    pr = __na_div(__na_mul(pitch_deg, __NA_RAD_Q), dtc);
+    out[0] = out[1] = out[2] = 0;
+    out[__NA_YAW_AXIS]   += __na_mul(yr, __NA_SIGN_ONE_Q);
+    out[__NA_PITCH_AXIS] += __na_mul(pr, __NA_SIGN_ONE_Q);
     out[0] = __na_clamp(out[0], -lim, lim);
     out[1] = __na_clamp(out[1], -lim, lim);
     out[2] = __na_clamp(out[2], -lim, lim);
@@ -360,56 +506,63 @@ static u32 __na_rd32(unsigned long addr)
     if (__na_rm(addr, &v, sizeof(v)) != sizeof(v)) return 0;
     return v;
 }
-static float __na_rdf(unsigned long addr)
+/* was: static float __na_rdf(); now returns the raw IEEE754 bit pattern.
+ * No float lvalue, no FP register -- process vm read into u32. */
+static u32 __na_rdf(unsigned long addr)
 {
-    float v = 0.0f;
-    if (__na_rm(addr, &v, sizeof(v)) != sizeof(v)) return 0.0f;
+    u32 v = 0;
+    if (__na_rm(addr, &v, sizeof(v)) != sizeof(v)) return 0;
     return v;
 }
 
-/* W2S, column-major MVP (features/A §W2S). Main order Y dir 待实测. */
-static int __na_w2s(const float *m, const float p[3],
-                    float sw, float sh, float *sx, float *sy)
+/* W2S, column-major MVP of 16 IEEE754-float bit patterns. Everything is
+ * decoded to Q16 with __na_f2q and multiplied with __na_mul; the two output
+ * fb-pixel coords are written back into the float ABI fields via memcpy. */
+static int __na_w2s(const u32 *m, const u32 pb[3], s32 sw, s32 sh,
+                    void *sx, void *sy)
 {
-    float x = m[0]*p[0] + m[4]*p[1] + m[8]*p[2]  + m[12];
-    float y = m[1]*p[0] + m[5]*p[1] + m[9]*p[2]  + m[13];
-    float w = m[3]*p[0] + m[7]*p[1] + m[11]*p[2] + m[15];
-    if (w <= 0.001f) return 0;
-    *sx = ((x / w) * 0.5f + 0.5f) * sw;
-    *sy = (1.0f - ((y / w) * 0.5f + 0.5f)) * sh;  /* Y flip 待实测 */
-    return (*sx >= 0 && *sx <= sw && *sy >= 0 && *sy <= sh);
+    s32 mm[16], pp[3];
+    s32 x, y, w;
+    s32 swq = sw << 16, shq = sh << 16;   /* pixels -> Q16 (fb < 32768) */
+    s32 px, py, half;
+    int i;
+
+    for (i = 0; i < 16; i++)
+        mm[i] = __na_f2q(m[i]);
+    for (i = 0; i < 3; i++)
+        pp[i] = __na_f2q(pb[i]);
+    x = __na_mul(mm[0], pp[0]) + __na_mul(mm[4], pp[1]) +
+        __na_mul(mm[8], pp[2]) + mm[12];
+    y = __na_mul(mm[1], pp[0]) + __na_mul(mm[5], pp[1]) +
+        __na_mul(mm[9], pp[2]) + mm[13];
+    w = __na_mul(mm[3], pp[0]) + __na_mul(mm[7], pp[1]) +
+        __na_mul(mm[11], pp[2]) + mm[15];
+    if (w <= __NA_W_EPS_Q)
+        return 0;
+    half = __na_mul(__na_div(x, w), __NA_Q_HALF) + __NA_Q_HALF;
+    px = __na_mul(half, swq);
+    half = __na_mul(__na_div(y, w), __NA_Q_HALF) + __NA_Q_HALF;
+    py = __na_mul(__NA_Q_ONE - half, shq);      /* Y flip 待实测 */
+    __na_stf(sx, __na_q2f(px));
+    __na_stf(sy, __na_q2f(py));
+    return (px >= 0 && px <= swq && py >= 0 && py <= shq);
 }
 
 /* ------------------------------------------------------------------ */
 /* target scan: GWorld->Level->Actors -> per actor pos/hp/team/visible   */
 /* Every offset is a placeholder from SET_OFFSET; no hardcoded address. */
 /* ------------------------------------------------------------------ */
-/* fast inverse sqrt approximation (Newton, 3 iters) -- kernel has no sqrtf */
-static float __na_sqrt(float x)
-{
-    float y;
-    u32   i;
-    if (x <= 0.0f) return 0.0f;
-    memcpy(&i, &x, sizeof(i));
-    i = 0x5f3759dfu - (i >> 1);
-    memcpy(&y, &i, sizeof(y));
-    y = y * (1.5f - 0.5f * x * y * y);
-    y = y * (1.5f - 0.5f * x * y * y);
-    return 1.0f / y;
-}
-
 static void __na_scan_targets(void)
 {
     u64 world, level, actors, cam;
     u32 n, i, out = 0;
-    float mvp[16];
-    u32 sw, sh;
+    u32 mvp[16];          /* raw IEEE754 bits of the 16-float MVP matrix */
+    u32 sw, sh;           /* fb pixel sizes (integers) */
     u32 local_team;
     int back, front;
     struct nova_target *buf;
 
-    /* fb pixel size: prefer DRM-provided value, fall back to offset table.
-     * Both are CONFIGURABLE; no hardcoded resolution. */
+    /* fb pixel size: prefer DRM-provided value, fall back to offset table. */
     sw = READ_ONCE(__na_fb_w) ? READ_ONCE(__na_fb_w) : __na_off.screen_w;
     sh = READ_ONCE(__na_fb_h) ? READ_ONCE(__na_fb_h) : __na_off.screen_h;
 
@@ -440,16 +593,17 @@ static void __na_scan_targets(void)
 
     for (i = 0; i < n && out < NOVA_TARGET_MAX; i++) {
         u64 actor = __na_rd64((unsigned long)(actors + (u64)i * 8));
-        float hp, sq;
+        s32 hp;
+        s64 sq;   /* s64: squared Q16 sum cannot overflow; unused anyway */
         u32 team, vis;
         u64 root, bonebase;
-        float wpos[3];
+        u32 wpos[3];       /* raw IEEE754 bits */
         int k, bn = 0;
         struct nova_target *t;
 
         if (!actor) continue;
-        hp = __na_rdf((unsigned long)(actor + __na_off.APawn_Health));
-        if (hp <= 0.0f) continue;                       /* dead filter */
+        hp = __na_f2q(__na_rdf((unsigned long)(actor + __na_off.APawn_Health)));
+        if (hp <= 0) continue;                         /* dead filter */
         team = __na_rd32((unsigned long)(actor + __na_off.APawn_TeamID));
         if (team == local_team) continue;               /* teammate filter */
 
@@ -471,22 +625,24 @@ static void __na_scan_targets(void)
         memset(t, 0, sizeof(*t));
         t->visible = (int)vis;
         t->color = vis ? NOVA_COLOR_VISIBLE : NOVA_COLOR_COVER;
-        t->hp = (int)hp;
-        sq = wpos[0]*wpos[0] + wpos[1]*wpos[1] + wpos[2]*wpos[2];
+        t->hp = hp >> 16;          /* Q16 -> integer HP */
+        sq = (s64)__na_mul(__na_f2q(wpos[0]), __na_f2q(wpos[0])) +
+             (s64)__na_mul(__na_f2q(wpos[1]), __na_f2q(wpos[1])) +
+             (s64)__na_mul(__na_f2q(wpos[2]), __na_f2q(wpos[2]));
         /* keep a rough size hint in w/h from projected bbox below; x/y center */
-        if (!__na_w2s(mvp, wpos, sw, sh, &t->bx, &t->by))
+        if (!__na_w2s(mvp, wpos, (s32)sw, (s32)sh, &t->bx, &t->by))
             continue;                      /* behind camera / off screen */
 
         /* per-bone W2S (indices from offset table) -> FINAL fb PIXELS */
         if (bonebase) {
             for (k = 0; k < (int)__na_off.bone_count && bn < NOVA_BONE_MAX; k++) {
                 u32 bi = __na_off.bone_idx[k];
-                float bp[3];
+                u32 bp[3];                 /* raw IEEE754 bits */
                 u64 bo = bonebase + (u64)bi * __na_off.bone_stride;
                 bp[0] = __na_rdf((unsigned long)(bo + 0));
                 bp[1] = __na_rdf((unsigned long)(bo + 4));
                 bp[2] = __na_rdf((unsigned long)(bo + 8));
-                if (__na_w2s(mvp, bp, sw, sh,
+                if (__na_w2s(mvp, bp, (s32)sw, (s32)sh,
                              &t->bones[bn][0], &t->bones[bn][1]))
                     bn++;
             }
@@ -494,16 +650,19 @@ static void __na_scan_targets(void)
         t->nbones = bn;
         /* bbox w/h from bone cloud (fb pixels), 待实测 refine */
         if (bn > 0) {
-            float xmin = t->bones[0][0], xmax = xmin;
-            float ymin = t->bones[0][1], ymax = ymin;
+            s32 xmin, xmax, ymin, ymax, q;
+            xmin = xmax = __na_f2q(__na_ldf(&t->bones[0][0]));
+            ymin = ymax = __na_f2q(__na_ldf(&t->bones[0][1]));
             for (k = 1; k < bn; k++) {
-                if (t->bones[k][0] < xmin) xmin = t->bones[k][0];
-                if (t->bones[k][0] > xmax) xmax = t->bones[k][0];
-                if (t->bones[k][1] < ymin) ymin = t->bones[k][1];
-                if (t->bones[k][1] > ymax) ymax = t->bones[k][1];
+                q = __na_f2q(__na_ldf(&t->bones[k][0]));
+                if (q < xmin) xmin = q;
+                if (q > xmax) xmax = q;
+                q = __na_f2q(__na_ldf(&t->bones[k][1]));
+                if (q < ymin) ymin = q;
+                if (q > ymax) ymax = q;
             }
-            t->w = xmax - xmin;
-            t->h = ymax - ymin;
+            __na_stf(&t->w, __na_q2f(xmax - xmin));
+            __na_stf(&t->h, __na_q2f(ymax - ymin));
         }
         (void)sq;
         out++;
@@ -522,43 +681,53 @@ static void __na_scan_targets(void)
 static void __na_pick_aim_target(void)
 {
     int i, cnt = 0, best = -1;
-    float best_d = 1e9f, cx = 0.0f, cy = 0.0f;
-    float sw = (float)(READ_ONCE(__na_fb_w) ? READ_ONCE(__na_fb_w) : __na_off.screen_w);
-    float sh = (float)(READ_ONCE(__na_fb_h) ? READ_ONCE(__na_fb_h) : __na_off.screen_h);
+    s64 d, best_d = ((s64)1 << 60);   /* squared distance, s64 avoids overflow */
+    s32 cx = 0, cy = 0, dx, dy;
+    u32 sw = READ_ONCE(__na_fb_w) ? READ_ONCE(__na_fb_w) : __na_off.screen_w;
+    u32 sh = READ_ONCE(__na_fb_h) ? READ_ONCE(__na_fb_h) : __na_off.screen_h;
+    s32 swq, shq, halfw, halfh;
     struct nova_target *tg = nova_get_targets(&cnt);
 
     if (!sw || !sh || !tg || cnt <= 0)
         return;
+    swq = (s32)sw << 16; shq = (s32)sh << 16;
+    halfw = __na_mul(swq, __NA_Q_HALF);
+    halfh = __na_mul(shq, __NA_Q_HALF);
     for (i = 0; i < cnt; i++) {
-        float dx, dy, d;
         if (!tg[i].visible) continue;                 /* RED only */
-        dx = tg[i].bx - sw * 0.5f;
-        dy = tg[i].by - sh * 0.5f;
-        d = dx * dx + dy * dy;
+        dx = __na_f2q(__na_ldf(&tg[i].bx)) - halfw;
+        dy = __na_f2q(__na_ldf(&tg[i].by)) - halfh;
+        d = (s64)dx * (s64)dx + (s64)dy * (s64)dy;
         if (d < best_d) {
             best_d = d; best = i;
-            cx = tg[i].bx; cy = tg[i].by;
+            cx = __na_f2q(__na_ldf(&tg[i].bx));
+            cy = __na_f2q(__na_ldf(&tg[i].by));
         }
     }
 
     if (best >= 0) {
-        float hfov = __na_off.hfov_deg > 0.0f ? __na_off.hfov_deg : 90.0f;
-        float vfov = hfov * sh / sw;
-        float dx = cx - sw * 0.5f, dy = cy - sh * 0.5f;
+        s32 hfov = __na_f2q(__na_ldf(&__na_off.hfov_deg));
+        s32 vfov;
+        if (hfov <= 0)
+            hfov = __NA_DEG90_Q;
+        vfov = __na_div(__na_mul(hfov, shq), swq);
+        dx = cx - halfw;
+        dy = cy - halfh;
         /* pixel_to_angle(): dx->yaw, dy->pitch (dy down positive) */
-        __na_new_target(dx / sw * hfov, -dy / sh * vfov);
+        __na_new_target(__na_mul(__na_div(dx, swq), hfov),
+                        -__na_mul(__na_div(dy, shq), vfov));
     } else {
         __na_tgt_valid = 0;   /* no visible target -> release lock */
     }
 }
 
 /* ------------------------------------------------------------------ */
-/* 60Hz compute tick -- workqueue (process context, FP + reads safe)      */
+/* 60Hz compute tick -- workqueue (process context)                      */
 /* ------------------------------------------------------------------ */
 static void __na_tick(void)
 {
     const struct __na_curve *c;
-    float ay = 0.0f, ap = 0.0f, ry = 0.0f, rp = 0.0f;
+    s32 ay = 0, ap = 0, ry = 0, rp = 0;
 
     if (++__na_tick_n >= __NA_SCAN_EVERY) {
         __na_tick_n = 0;
@@ -600,14 +769,14 @@ static int __na_rl(struct inode *i, struct file *f) { (void)i; (void)f; return 0
 static void __na_clear(void)
 {
     __na_tgt_valid = 0; __na_hit_ok = 0; __na_react_at = 0;
-    __na_cur_yaw = 0.0f; __na_cur_pitch = 0.0f; __na_aim_t = 0.0f;
+    __na_cur_yaw = 0; __na_cur_pitch = 0; __na_aim_t = 0;
     __na_recoil_en = 0; __na_use_custom = 0; __na_shot_index = 0; __na_firing = 0;
     __na_ray_valid = 0; __na_ray_vis = 0; __na_ray_slot = 0;
     WRITE_ONCE(__na_aim_active, 0);
     WRITE_ONCE(__na_recoil_active, 0);
-    WRITE_ONCE(__na_rate_x, 0.0f);
-    WRITE_ONCE(__na_rate_y, 0.0f);
-    WRITE_ONCE(__na_rate_z, 0.0f);
+    WRITE_ONCE(__na_rate_x, (s32)0);
+    WRITE_ONCE(__na_rate_y, (s32)0);
+    WRITE_ONCE(__na_rate_z, (s32)0);
     /* clear both buffers; publish buffer 0 as empty front */
     memset(__na_tg_buf, 0, sizeof(__na_tg_buf));
     __na_tg_n[0] = __na_tg_n[1] = 0;
@@ -622,7 +791,9 @@ static long __na_ctl(struct file *f, unsigned int cmd, unsigned long arg)
     case NOVA_AIM_SET_TARGET: {
         struct nova_aim_target t;
         if (copy_from_user(&t, (void __user *)arg, sizeof(t))) return -EFAULT;
-        if (t.valid) __na_new_target(t.yaw_deg, t.pitch_deg);
+        if (t.valid)
+            __na_new_target(__na_f2q(__na_ldf(&t.yaw_deg)),
+                            __na_f2q(__na_ldf(&t.pitch_deg)));
         else __na_tgt_valid = 0;
         break;
     }
@@ -634,9 +805,13 @@ static long __na_ctl(struct file *f, unsigned int cmd, unsigned long arg)
         __na_use_custom = r.use_custom ? 1u : 0u;
         if (__na_use_custom) {
             __na_custom.weapon_id = r.weapon_id;
-            __na_custom.a = r.a; __na_custom.b = r.b;
-            __na_custom.c = r.c; __na_custom.w = r.w; __na_custom.p = r.p;
-            __na_custom.k_up = r.k_up; __na_custom.k_side = r.k_side;
+            __na_custom.a = __na_f2q(__na_ldf(&r.a));
+            __na_custom.b = __na_f2q(__na_ldf(&r.b));
+            __na_custom.c = __na_f2q(__na_ldf(&r.c));
+            __na_custom.w = __na_f2q(__na_ldf(&r.w));
+            __na_custom.p = __na_f2q(__na_ldf(&r.p));
+            __na_custom.k_up = __na_f2q(__na_ldf(&r.k_up));
+            __na_custom.k_side = __na_f2q(__na_ldf(&r.k_side));
             __na_custom.shots_max = (int)r.shots_max;
         }
         break;
@@ -655,9 +830,10 @@ static long __na_ctl(struct file *f, unsigned int cmd, unsigned long arg)
         s.aim_active = READ_ONCE(__na_aim_active);
         s.recoil_active = READ_ONCE(__na_recoil_active);
         s.seq = READ_ONCE(__na_seq);
-        s.rate_x = READ_ONCE(__na_rate_x);
-        s.rate_y = READ_ONCE(__na_rate_y);
-        s.rate_z = READ_ONCE(__na_rate_z);
+        /* Q16 rad/s -> float ABI field via raw bits (no FP store) */
+        __na_stf(&s.rate_x, __na_q2f(READ_ONCE(__na_rate_x)));
+        __na_stf(&s.rate_y, __na_q2f(READ_ONCE(__na_rate_y)));
+        __na_stf(&s.rate_z, __na_q2f(READ_ONCE(__na_rate_z)));
         if (copy_to_user((void __user *)arg, &s, sizeof(s))) return -EFAULT;
         break;
     }
@@ -690,7 +866,7 @@ static long __na_ctl(struct file *f, unsigned int cmd, unsigned long arg)
         q.n = (u32)cnt;
         memset(&q.t, 0, sizeof(q.t));
         if (tg && q.index < (u32)cnt)
-            q.t = tg[q.index];
+            memcpy(&q.t, &tg[q.index], sizeof(q.t));  /* raw byte copy, no FP */
         if (copy_to_user((void __user *)arg, &q, sizeof(q))) return -EFAULT;
         break;
     }

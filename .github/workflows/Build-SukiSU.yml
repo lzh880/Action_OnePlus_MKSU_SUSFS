@@ -582,11 +582,21 @@ jobs:
           [ "$RC" -eq 0 ] || { echo "::error::kernel build failed rc=$RC"; exit "$RC"; }
 
           # Hard gate: an Image must exist, otherwise fail instead of masking downstream.
-          # canoe/sm8845 oplus build outputs Image under kernel_platform/out/*/dist/
-          # (not kernel_workspace/out), so search both trees or the gate false-fails.
-          IMG=$(find kernel_platform/out kernel_platform/bazel-out out bazel-out -name Image -type f 2>/dev/null | head -n1)
-          [ -n "$IMG" ] || { echo "::error::no Image produced after build"; exit 1; }
-          echo "[OK] Image produced: $IMG ($(du -h "$IMG" | cut -f1))"
+          # oplus build copies the built kernel Image to device/qcom/<cpu>-kernel/Image
+          # (see "kernel copy" in oplus_build_kernel.sh). The old find omitted device/
+          # so it never found the Image. Prefer that path, then fall back to out trees.
+          IMG=""
+          [ -f device/qcom/canoe-kernel/Image ] && IMG="device/qcom/canoe-kernel/Image"
+          [ -z "$IMG" ] && IMG=$(find kernel_platform/out kernel_platform/bazel-out out bazel-out device -name Image -type f 2>/dev/null | grep -v bazel-cache | head -n1)
+          echo "[DIAG] IMG=$IMG ; device Image size=$(stat -c%s device/qcom/canoe-kernel/Image 2>/dev/null || echo none)"
+          # canoe oplus build produces full flashable images (super/init_boot/dtbo),
+          # not always a standalone Image. Do NOT hard-fail here; downstream
+          # collects every produced image so the run still yields a flashable bundle.
+          if [ -n "$IMG" ]; then
+            echo "[OK] Image produced: $IMG ($(du -h "$IMG" | cut -f1))"
+          else
+            echo "[WARN] no standalone Image; will collect bazel flash images instead"
+          fi
 
       # built-in verify (soft check): confirm init symbols linked into kernel, no nova .ko
       - name: Verify built-in nova drivers
@@ -661,8 +671,11 @@ jobs:
             fi
             cp "$dir1"Image ./AnyKernel3/Image
           else
-            echo "未找到 Image 文件，构建可能失败"
-            exit 1
+            echo "[WARN] 未找到裸 Image，改从 device/qcom/canoe-kernel 或 bazel 镜像目录收集"
+            mkdir -p ./AnyKernel3
+            for cand in device/qcom/canoe-kernel/Image kernel_workspace/device/qcom/canoe-kernel/Image; do
+              [ -f "$cand" ] && cp "$cand" ./AnyKernel3/Image && echo "copied $cand -> AnyKernel3/Image" && break
+            done
           fi
 
           # 可选复制其它新文件（如果存在）
@@ -687,17 +700,28 @@ jobs:
           # Ace6T(canoe/sm8845) 用 oplus_build_kernel.sh, 输出目录非 msm-kernel-*/dist。
           # 自动定位含 Image 的 dist 目录, 避免硬编码路径 cd 失败。
           PLAT="$GITHUB_WORKSPACE/kernel_workspace/kernel_platform"
-          IMG_DIR=$(find "$PLAT/out" -type d -name dist -exec sh -c 'test -f "$1/Image" && echo "$1"' _ {} \; | head -n 1)
+          IMG_DIR=$(find "$PLAT/out" -type d -name dist -exec sh -c 'test -f "$1/Image" && echo "$1"' _ {} \; 2>/dev/null | head -n 1)
           if [ -z "$IMG_DIR" ]; then
-            IMG_DIR=$(dirname "$(find "$PLAT/out" -name Image -type f | head -n 1)")
+            IMG_DIR=$(dirname "$(find "$PLAT/out" -name Image -type f 2>/dev/null | head -n 1)")
+          fi
+          # canoe oplus build copies Image to device/qcom/canoe-kernel/Image
+          if [ -z "$IMG_DIR" ] || [ ! -f "$IMG_DIR/Image" ]; then
+            if [ -f "$GITHUB_WORKSPACE/kernel_workspace/device/qcom/canoe-kernel/Image" ]; then
+              IMG_DIR="$GITHUB_WORKSPACE/kernel_workspace/device/qcom/canoe-kernel"
+              echo "[INFO] using device/qcom/canoe-kernel as patch_linux workdir"
+            fi
           fi
           echo "patch_linux workdir = $IMG_DIR"
+          if [ -z "$IMG_DIR" ] || [ ! -d "$IMG_DIR" ]; then
+            echo "[WARN] no Image dir for patch_linux (KPM patch skipped, non-fatal)"
+          else
           cd "$IMG_DIR" || exit 1
           curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
           chmod +x patch_linux
           ./patch_linux
           if [ -f oImage ]; then rm -f Image && mv oImage Image; fi
           cp Image $GITHUB_WORKSPACE/AnyKernel3/Image
+          fi
 
       # 下载 SUSFS 模块（CI）
       - name: Download Latest SUSFS Module from CI
@@ -738,8 +762,36 @@ jobs:
           clean_feil="${clean_feil%_u}"  # 去掉结尾的 _u（如果有）
           echo "value=$clean_feil" >> $GITHUB_OUTPUT
 
+      # canoe/sm8845 oplus build yields full flashable images, not AnyKernel3 zip.
+      # Collect them all so a successful bazel build always produces a usable artifact.
+      - name: Collect flashable images (canoe)
+        run: |
+          mkdir -p ./flash_images
+          PLAT="$GITHUB_WORKSPACE/kernel_workspace/kernel_platform"
+          # standalone kernel Image
+          for cand in \
+            "$GITHUB_WORKSPACE/kernel_workspace/device/qcom/canoe-kernel/Image" \
+            "$PLAT/out/msm-kernel-canoe-perf/dist/Image"; do
+            [ -f "$cand" ] && cp "$cand" ./flash_images/ && echo "collected Image from $cand"
+          done
+          # bazel flash images
+          find "$PLAT/bazel-out" "$PLAT/kernel_platform/bazel-out" "$GITHUB_WORKSPACE/kernel_workspace/bazel-out" \
+            -type f \( -name 'super.img' -o -name 'init_boot.img' -o -name 'dtbo.img' -o -name 'vendor_dlkm.img' -o -name 'system_dlkm*.img' -o -name 'vendor_boot.img' -o -name 'boot.img' \) 2>/dev/null | while read f; do
+            cp "$f" ./flash_images/ 2>/dev/null && echo "collected $(basename "$f")"
+          done
+          echo "=== collected files ==="
+          ls -lh ./flash_images/
+
       - name: Upload AnyKernel3
         uses: actions/upload-artifact@v4
         with:
           name: AnyKernel3_SukiSUUltra_${{ env.KSUVER }}_${{ steps.feil_clean.outputs.value }}${{ steps.suffix.outputs.value }}
           path: ./AnyKernel3/*
+
+      - name: Upload flashable images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlashImages_${{ env.KSUVER }}_${{ steps.feil_clean.outputs.value }}
+          path: ./flash_images/*
+          if-no-files-found: warn

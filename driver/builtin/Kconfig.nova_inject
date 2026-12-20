@@ -1,0 +1,17 @@
+config NOVA_INJECT
+	bool "zero-memory in-kernel input executor (view turn + fire)"
+	default y
+	depends on INPUT
+	help
+	  Built-in ZERO-MEMORY input executor. Reads the angular-rate snapshot
+	  from nova_aim (Q16 rad/s), converts it to virtual-touch drags to turn
+	  the view, and taps the fire button when firing is enabled. Uses the
+	  Linux input subsystem (input_report_abs/key + input_sync), so the game
+	  process sees a normal MotionEvent with no hook, no GOT patch, no extra
+	  thread.
+
+	  Reads NO process memory: no access_process_vm, no find_vpid, no
+	  ptrace, no injection. Fire coords and screen size are configurable via
+	  /dev/nova_inject ioctls (真机校准).
+
+	  Say Y to compile into the kernel image. bool (not tristate) on purpose.

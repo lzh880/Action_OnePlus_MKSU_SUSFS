@@ -349,7 +349,7 @@ static s32 __na_exp_neg(s32 y)
 }
 /* integer Newton sqrt of a Q16 value -> Q16 result.
  * solve r^2 = x*65536 with r in Q16; r=(r+n/r)/2. Pure integer, no FP. */
-static s32 __na_sqrt(s32 x)
+static s32 __maybe_unused __na_sqrt(s32 x)
 {
     s64 n, r, nr, t;
     int i, bl = 0;

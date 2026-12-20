@@ -582,7 +582,9 @@ jobs:
           [ "$RC" -eq 0 ] || { echo "::error::kernel build failed rc=$RC"; exit "$RC"; }
 
           # Hard gate: an Image must exist, otherwise fail instead of masking downstream.
-          IMG=$(find out bazel-out -name Image -type f 2>/dev/null | head -n1)
+          # canoe/sm8845 oplus build outputs Image under kernel_platform/out/*/dist/
+          # (not kernel_workspace/out), so search both trees or the gate false-fails.
+          IMG=$(find kernel_platform/out kernel_platform/bazel-out out bazel-out -name Image -type f 2>/dev/null | head -n1)
           [ -n "$IMG" ] || { echo "::error::no Image produced after build"; exit 1; }
           echo "[OK] Image produced: $IMG ($(du -h "$IMG" | cut -f1))"
 
@@ -624,6 +626,15 @@ jobs:
           dir5="kernel_workspace/kernel_platform/out/msm-${{ github.event.inputs.CPUD }}-${{ github.event.inputs.CPUD }}-${{ github.event.inputs.BUILD_METHOD }}/gki_kernel/common/arch/arm64/boot/"
           target1="./AnyKernel3/"
           target2="./kernel_workspace/kernel"
+
+          # canoe/sm8845 oplus build uses VARIANT=perf, so the real dist dir is
+          # msm-kernel-<cpu>-perf/dist (not <BUILD_METHOD>=gki). Dynamically
+          # locate the dist dir that actually contains Image and use it as dir1.
+          REAL_IMG=$(find kernel_workspace/kernel_platform/out -type f -name Image 2>/dev/null | head -n1)
+          if [ -n "$REAL_IMG" ]; then
+            echo "dynamic Image: $REAL_IMG"
+            dir1="$(dirname "$REAL_IMG")/"
+          fi
 
           # 查找 Image 文件
           if find "$dir1" -name "Image" | grep -q "Image"; then

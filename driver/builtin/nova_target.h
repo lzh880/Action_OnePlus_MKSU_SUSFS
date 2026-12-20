@@ -8,7 +8,8 @@
  * any mismatch here shifts skeleton coordinates and draws garbage.
  *
  * Concurrency: nova_aim publishes one consistent frame via an atomic front
- * buffer pointer switch (double buffer). nova_get_targets() returns the
+ * buffer pointer switch (double buffer). Target array produced by nova_aim.c
+ * (in-kernel memory read). __na_gt() returns the
  * read-only front snapshot; the consumer must treat it as immutable for the
  * whole draw. No seqlock is needed on the consumer side: the front buffer is
  * never written while published.
@@ -51,16 +52,16 @@ struct nova_target {
 
 /*
  * Return the read-only front-buffer snapshot of the target array and write
- * the number of valid targets into *out_count. Exported by nova_aim.c.
+ * the number of valid targets into *out_count. Defined by nova_aim.c (built-in, extern only).
  * The pointer stays valid and immutable until the next call re-publishes a
  * new frame; the caller must not write through it.
  */
-struct nova_target *nova_get_targets(int *out_count);
+struct nova_target *__na_gt(int *out_count);
 
 /*
  * Called by DRM integration once the real framebuffer size is known, so
  * W2S projection emits final fb-pixel coordinates. Safe to call anytime.
  */
-void nova_set_fb_size(u32 w, u32 h);
+void __na_sfs(u32 w, u32 h);
 
 #endif /* NOVA_TARGET_H */

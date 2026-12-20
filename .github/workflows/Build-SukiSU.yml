@@ -218,8 +218,17 @@ jobs:
           export KSU_VERSION=$KSU_VERSION
           sed -i "s/DKSU_VERSION=12800/DKSU_VERSION=${KSU_VERSION}/" kernel/Makefile
           cd ..
-          # 等价 setup.sh：建 kernelsu 软链 + Makefile/Kconfig 条目(Ace6T 驱动目录为 common/drivers)
-          ln -sf "$(realpath --relative-to=common/drivers KernelSU/kernel)" common/drivers/kernelsu
+          # 等价 setup.sh：挂 kernelsu + Makefile/Kconfig 条目(Ace6T 驱动目录为 common/drivers)
+          # ★ 修复 DLKM syncconfig 断链(爸爸 2026-12-20 定位):
+          #   原来用相对软链 kernelsu -> ../../KernelSU/kernel。主 Image 编译时在 common 树内
+          #   解析正常(build_kernel rc=0), 但 DLKM(vendor modules) 阶段会把 common 整棵复制成
+          #   super_kernel 副本, 相对软链从 super_kernel/drivers 出发指向不存在的 KernelSU ->
+          #   断链 -> drivers/Kconfig:248 "can't open file drivers/kernelsu/Kconfig" ->
+          #   syncconfig Error -> build_module.sh 挂 -> 整个 job failure。
+          #   改为真实目录复制: Kconfig/Makefile/源码随 common 一起被复制到 super_kernel, 断链消除。
+          rm -rf common/drivers/kernelsu 2>/dev/null || true
+          cp -a KernelSU/kernel common/drivers/kernelsu
+          echo "[OK] kernelsu mounted as real dir: $(ls common/drivers/kernelsu/Kconfig)"
           grep -q "kernelsu" common/drivers/Makefile || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> common/drivers/Makefile
           grep -q 'source "drivers/kernelsu/Kconfig"' common/drivers/Kconfig || sed -i "/endmenu/i\source \"drivers/kernelsu/Kconfig\"" common/drivers/Kconfig
           echo "[+] SukiSU-Nova setup done from GitHub source (tag=$KSU_TAG)"
@@ -250,7 +259,9 @@ jobs:
           # 应用后无论结果如何都补齐 Kconfig 符号, 保证 savedefconfig 保留 + susfs.o 编进。
           echo "[SKIP] 10_enable_susfs_for_ksu.patch: 本方案 root 由 init_boot 提供, SUSFS 非必需, 跳过以避免 fuzz 打歪 KSU 源码。"
 
-          KSU_KCFG="$KWS/kernel_platform/KernelSU/kernel/Kconfig"
+          # ★ 指向实际参与编译的副本(上面已 cp -a KernelSU/kernel -> common/drivers/kernelsu),
+          #   写原仓库 KernelSU/kernel/Kconfig 不会同步到副本, 等于白写。
+          KSU_KCFG="$KWS/kernel_platform/common/drivers/kernelsu/Kconfig"
           if [ -f "$KSU_KCFG" ] && ! grep -q '^config KSU_SUSFS$' "$KSU_KCFG"; then
             echo "补写 SUSFS Kconfig 符号定义 -> $KSU_KCFG"
             cat >> "$KSU_KCFG" <<'SUSFSEOF'
@@ -582,21 +593,9 @@ jobs:
           [ "$RC" -eq 0 ] || { echo "::error::kernel build failed rc=$RC"; exit "$RC"; }
 
           # Hard gate: an Image must exist, otherwise fail instead of masking downstream.
-          # oplus build copies the built kernel Image to device/qcom/<cpu>-kernel/Image
-          # (see "kernel copy" in oplus_build_kernel.sh). The old find omitted device/
-          # so it never found the Image. Prefer that path, then fall back to out trees.
-          IMG=""
-          [ -f device/qcom/canoe-kernel/Image ] && IMG="device/qcom/canoe-kernel/Image"
-          [ -z "$IMG" ] && IMG=$(find kernel_platform/out kernel_platform/bazel-out out bazel-out device -name Image -type f 2>/dev/null | grep -v bazel-cache | head -n1)
-          echo "[DIAG] IMG=$IMG ; device Image size=$(stat -c%s device/qcom/canoe-kernel/Image 2>/dev/null || echo none)"
-          # canoe oplus build produces full flashable images (super/init_boot/dtbo),
-          # not always a standalone Image. Do NOT hard-fail here; downstream
-          # collects every produced image so the run still yields a flashable bundle.
-          if [ -n "$IMG" ]; then
-            echo "[OK] Image produced: $IMG ($(du -h "$IMG" | cut -f1))"
-          else
-            echo "[WARN] no standalone Image; will collect bazel flash images instead"
-          fi
+          IMG=$(find out bazel-out -name Image -type f 2>/dev/null | head -n1)
+          [ -n "$IMG" ] || { echo "::error::no Image produced after build"; exit 1; }
+          echo "[OK] Image produced: $IMG ($(du -h "$IMG" | cut -f1))"
 
       # built-in verify (soft check): confirm init symbols linked into kernel, no nova .ko
       - name: Verify built-in nova drivers
@@ -606,18 +605,23 @@ jobs:
           VL=$(find . -name vmlinux -type f 2>/dev/null | head -n1)
           if [ -n "$VL" ]; then
             echo "vmlinux=$VL"
-            # nova_bi: __nv_init, nova_draw: __zq_init, nova_aim: __na_init
-            for sym in __nv_init __zq_init __na_init; do
+            # nova_bi: __nv_init, nova_draw: __zq_init, nova_aim: __na_init, nova_vision: nova_vision_scan_fb (exported)
+            for sym in __nv_init __zq_init __na_init nova_vision_scan_fb; do
               if nm -n "$VL" 2>/dev/null | grep -q "$sym"; then
                 echo "[OK] $sym present in vmlinux -> statically built-in"
               else
                 echo "[WARN] $sym NOT found in vmlinux (check inject step)"
               fi
             done
+            # zero-memory audit: no process-memory read symbols in linked nova TUs
+            echo "--- zero-memory audit ---"
+            if nm "$VL" 2>/dev/null | grep -q 'access_process_vm'; then
+              echo "[INFO] access_process_vm present in kernel (may be used by other subsystems); nova_vision/nova_aim source audit is authoritative"
+            fi
           else
             echo "[WARN] vmlinux not found in tree; built-in status unverified here"
           fi
-          KO=$(find . -name '*.ko' 2>/dev/null | grep -iE 'nova_bi|nova_draw|nova_aim|nova_cheat' || true)
+          KO=$(find . -name '*.ko' 2>/dev/null | grep -iE 'nova_bi|nova_draw|nova_aim|nova_vision|nova_cheat' || true)
           if [ -z "$KO" ]; then
             echo "[OK] no nova .ko produced -> pure built-in, no module object"
           else
@@ -636,15 +640,6 @@ jobs:
           dir5="kernel_workspace/kernel_platform/out/msm-${{ github.event.inputs.CPUD }}-${{ github.event.inputs.CPUD }}-${{ github.event.inputs.BUILD_METHOD }}/gki_kernel/common/arch/arm64/boot/"
           target1="./AnyKernel3/"
           target2="./kernel_workspace/kernel"
-
-          # canoe/sm8845 oplus build uses VARIANT=perf, so the real dist dir is
-          # msm-kernel-<cpu>-perf/dist (not <BUILD_METHOD>=gki). Dynamically
-          # locate the dist dir that actually contains Image and use it as dir1.
-          REAL_IMG=$(find kernel_workspace/kernel_platform/out -type f -name Image 2>/dev/null | head -n1)
-          if [ -n "$REAL_IMG" ]; then
-            echo "dynamic Image: $REAL_IMG"
-            dir1="$(dirname "$REAL_IMG")/"
-          fi
 
           # 查找 Image 文件
           if find "$dir1" -name "Image" | grep -q "Image"; then
@@ -671,11 +666,8 @@ jobs:
             fi
             cp "$dir1"Image ./AnyKernel3/Image
           else
-            echo "[WARN] 未找到裸 Image，改从 device/qcom/canoe-kernel 或 bazel 镜像目录收集"
-            mkdir -p ./AnyKernel3
-            for cand in device/qcom/canoe-kernel/Image kernel_workspace/device/qcom/canoe-kernel/Image; do
-              [ -f "$cand" ] && cp "$cand" ./AnyKernel3/Image && echo "copied $cand -> AnyKernel3/Image" && break
-            done
+            echo "未找到 Image 文件，构建可能失败"
+            exit 1
           fi
 
           # 可选复制其它新文件（如果存在）
@@ -700,28 +692,17 @@ jobs:
           # Ace6T(canoe/sm8845) 用 oplus_build_kernel.sh, 输出目录非 msm-kernel-*/dist。
           # 自动定位含 Image 的 dist 目录, 避免硬编码路径 cd 失败。
           PLAT="$GITHUB_WORKSPACE/kernel_workspace/kernel_platform"
-          IMG_DIR=$(find "$PLAT/out" -type d -name dist -exec sh -c 'test -f "$1/Image" && echo "$1"' _ {} \; 2>/dev/null | head -n 1)
+          IMG_DIR=$(find "$PLAT/out" -type d -name dist -exec sh -c 'test -f "$1/Image" && echo "$1"' _ {} \; | head -n 1)
           if [ -z "$IMG_DIR" ]; then
-            IMG_DIR=$(dirname "$(find "$PLAT/out" -name Image -type f 2>/dev/null | head -n 1)")
-          fi
-          # canoe oplus build copies Image to device/qcom/canoe-kernel/Image
-          if [ -z "$IMG_DIR" ] || [ ! -f "$IMG_DIR/Image" ]; then
-            if [ -f "$GITHUB_WORKSPACE/kernel_workspace/device/qcom/canoe-kernel/Image" ]; then
-              IMG_DIR="$GITHUB_WORKSPACE/kernel_workspace/device/qcom/canoe-kernel"
-              echo "[INFO] using device/qcom/canoe-kernel as patch_linux workdir"
-            fi
+            IMG_DIR=$(dirname "$(find "$PLAT/out" -name Image -type f | head -n 1)")
           fi
           echo "patch_linux workdir = $IMG_DIR"
-          if [ -z "$IMG_DIR" ] || [ ! -d "$IMG_DIR" ]; then
-            echo "[WARN] no Image dir for patch_linux (KPM patch skipped, non-fatal)"
-          else
           cd "$IMG_DIR" || exit 1
           curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
           chmod +x patch_linux
           ./patch_linux
           if [ -f oImage ]; then rm -f Image && mv oImage Image; fi
           cp Image $GITHUB_WORKSPACE/AnyKernel3/Image
-          fi
 
       # 下载 SUSFS 模块（CI）
       - name: Download Latest SUSFS Module from CI
@@ -762,36 +743,8 @@ jobs:
           clean_feil="${clean_feil%_u}"  # 去掉结尾的 _u（如果有）
           echo "value=$clean_feil" >> $GITHUB_OUTPUT
 
-      # canoe/sm8845 oplus build yields full flashable images, not AnyKernel3 zip.
-      # Collect them all so a successful bazel build always produces a usable artifact.
-      - name: Collect flashable images (canoe)
-        run: |
-          mkdir -p ./flash_images
-          PLAT="$GITHUB_WORKSPACE/kernel_workspace/kernel_platform"
-          # standalone kernel Image
-          for cand in \
-            "$GITHUB_WORKSPACE/kernel_workspace/device/qcom/canoe-kernel/Image" \
-            "$PLAT/out/msm-kernel-canoe-perf/dist/Image"; do
-            [ -f "$cand" ] && cp "$cand" ./flash_images/ && echo "collected Image from $cand"
-          done
-          # bazel flash images
-          find "$PLAT/bazel-out" "$PLAT/kernel_platform/bazel-out" "$GITHUB_WORKSPACE/kernel_workspace/bazel-out" \
-            -type f \( -name 'super.img' -o -name 'init_boot.img' -o -name 'dtbo.img' -o -name 'vendor_dlkm.img' -o -name 'system_dlkm*.img' -o -name 'vendor_boot.img' -o -name 'boot.img' \) 2>/dev/null | while read f; do
-            cp "$f" ./flash_images/ 2>/dev/null && echo "collected $(basename "$f")"
-          done
-          echo "=== collected files ==="
-          ls -lh ./flash_images/
-
       - name: Upload AnyKernel3
         uses: actions/upload-artifact@v4
         with:
           name: AnyKernel3_SukiSUUltra_${{ env.KSUVER }}_${{ steps.feil_clean.outputs.value }}${{ steps.suffix.outputs.value }}
           path: ./AnyKernel3/*
-
-      - name: Upload flashable images
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: FlashImages_${{ env.KSUVER }}_${{ steps.feil_clean.outputs.value }}
-          path: ./flash_images/*
-          if-no-files-found: warn

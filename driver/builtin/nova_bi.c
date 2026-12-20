@@ -76,11 +76,14 @@ out:
     return ret;
 }
 
-/* gyro emission stays a placeholder, matching the LKM build. Parity, not a
- * new capability: APK still owns real injection via userspace /dev/uinput. */
-static void __nv_gyro_emit(int fd, float x, float y, float z)
+/* gyro emission is a no-op placeholder: APK owns real injection via /dev/uinput.
+ * NOTE: no float parameters here on purpose -- arm64 GKI builds with
+ * -mgeneral-regs-only (soft-float aapcs), so any float argument/local/return
+ * would fail with "requires 'float' type support". The ioctl struct __nv_gr
+ * keeps its float fields for JNI ABI parity; we only copy raw bits and drop
+ * them, never loading them into FP registers. */
+static void __nv_gyro_emit(void)
 {
-    (void)fd; (void)x; (void)y; (void)z;
 }
 
 static long __nv_ctl(struct file *f, unsigned int cmd, unsigned long arg)
@@ -114,9 +117,11 @@ static long __nv_ctl(struct file *f, unsigned int cmd, unsigned long arg)
         break;
 
     case __NV_GYRO:
+        /* copy raw bytes for ABI parity; no FP load (g.x/y/z never read as float) */
         if (copy_from_user(&g, (void __user *)arg, sizeof(g)))
             return -EFAULT;
-        __nv_gyro_emit(__nv_gf, g.x, g.y, g.z);
+        (void)g;
+        __nv_gyro_emit();
         break;
 
     case __NV_ENABLE:

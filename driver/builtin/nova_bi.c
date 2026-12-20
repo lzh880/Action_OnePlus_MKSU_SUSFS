@@ -49,7 +49,6 @@ struct __nv_gr { float x, y, z; int duration_ms; };
 static DEFINE_MUTEX(__nv_lk);
 static int __nv_tp;          /* target pid */
 static int __nv_en;          /* enabled flag */
-static int __nv_gf = -1;     /* gyro fd placeholder */
 static struct task_struct *__nv_tt;
 
 /* ---- target-process vm read: no ptrace, no FOLL_FORCE ---- */

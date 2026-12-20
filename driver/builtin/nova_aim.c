@@ -33,11 +33,11 @@
  *     visible -> W2S projection (to fb PIXELS) -> visibility colour (cover
  *     GREEN / visible RED) -> writes BACK buffer, then atomically switches
  *     the front pointer (DOUBLE BUFFER, no seqlock in the consumer).
- *   nova_draw.c (built-in, separate TU) calls the exported nova_get_targets()
+ *   nova_draw.c (built-in, separate TU) calls the exported __na_gt()
  *   to get the read-only FRONT snapshot and draws skeletons from it.
  *   Only visible=true (RED) targets are eligible for aim lock.
  *   bones[][] are final fb-pixel coordinates; fb size is configurable via
- *   the exported nova_set_fb_size() (DRM integration) or SET_FB ioctl.
+ *   the exported __na_sfs() (DRM integration) or SET_FB ioctl.
  *
  * ANGULAR-RATE OUTPUT:
  *   60Hz loop: Humanizer + recoil_compensate -> angular delta -> axis map
@@ -72,6 +72,7 @@
 #include <linux/time.h>
 #include <linux/string.h>
 #include <linux/errno.h>
+#include <linux/delay.h>
 #include <linux/pid.h>
 #include <linux/sched/task.h>
 #include <linux/mm.h>
@@ -249,7 +250,7 @@ static struct __na_curve __na_custom;
 static u32      __na_ready = 1;
 static u32      __na_aim_active;
 static u32      __na_recoil_active;
-static u32      __na_tick_n;
+static u32      __na_scan_cd;   /* randomised scan countdown */
 static struct hrtimer __na_timer;
 static struct work_struct __na_work;
 
@@ -269,26 +270,34 @@ static int               __na_tg_front;                 /* 0 or 1 */
 static int               __na_tg_n[2];                  /* count per buffer */
 static u32               __na_fb_w, __na_fb_h;          /* fb pixels, configurable */
 
-/* Front snapshot accessor (exported, declared in nova_target.h) */
-struct nova_target *nova_get_targets(int *out_count)
+/* Front snapshot accessor (built-in extern, declared in nova_target.h) */
+struct nova_target *__na_gt(int *out_count)
 {
     int f = smp_load_acquire(&__na_tg_front);
     if (out_count)
         *out_count = READ_ONCE(__na_tg_n[f]);
     return __na_tg_buf[f];
 }
-EXPORT_SYMBOL(nova_get_targets);
-
 /* DRM integration / SET_FB: publish fb pixel dimensions used by W2S. */
-void nova_set_fb_size(u32 w, u32 h)
+void __na_sfs(u32 w, u32 h)
 {
     if (w && h) {
         WRITE_ONCE(__na_fb_w, w);
         WRITE_ONCE(__na_fb_h, h);
     }
 }
-EXPORT_SYMBOL(nova_set_fb_size);
-
+/* 代号化导出：角速度快照 + 开火状态，供 nova_inject 虚拟触摸执行端消费。
+ * 全部 __na_* 代号，kallsyms 里无 nova/cheat 语义。 */
+void __na_gr(s32 *x, s32 *y, s32 *z)
+{
+    if (x) *x = READ_ONCE(__na_rate_x);
+    if (y) *y = READ_ONCE(__na_rate_y);
+    if (z) *z = READ_ONCE(__na_rate_z);
+}
+u32 __na_gf(void)
+{
+    return READ_ONCE(__na_firing);
+}
 /* explicit prototype: v6.12 five-arg form, drift -> build failure */
 extern int access_process_vm(struct task_struct *tsk, unsigned long addr,
                              void *buf, int len, unsigned int gup_flags);
@@ -480,6 +489,9 @@ static int __na_rm(unsigned long addr, void *buf, int len)
 
     if (!__na_pid || !buf || len <= 0)
         return -EINVAL;
+    /* 打散背靠背内存读的突发(burst)时序特征：1/16 概率插 0..15us */
+    if ((__na_rand() & 0xf) == 0)
+        udelay(__na_rand() % 16);
     mutex_lock(&__na_lk);
     p = find_vpid(__na_pid);
     if (!p) { ret = -ESRCH; goto out; }
@@ -686,7 +698,7 @@ static void __na_pick_aim_target(void)
     u32 sw = READ_ONCE(__na_fb_w) ? READ_ONCE(__na_fb_w) : __na_off.screen_w;
     u32 sh = READ_ONCE(__na_fb_h) ? READ_ONCE(__na_fb_h) : __na_off.screen_h;
     s32 swq, shq, halfw, halfh;
-    struct nova_target *tg = nova_get_targets(&cnt);
+    struct nova_target *tg = __na_gt(&cnt);
 
     if (!sw || !sh || !tg || cnt <= 0)
         return;
@@ -729,10 +741,12 @@ static void __na_tick(void)
     const struct __na_curve *c;
     s32 ay = 0, ap = 0, ry = 0, rp = 0;
 
-    if (++__na_tick_n >= __NA_SCAN_EVERY) {
-        __na_tick_n = 0;
+    if (__na_scan_cd == 0) {
         __na_scan_targets();
         __na_pick_aim_target();
+        __na_scan_cd = (__NA_SCAN_EVERY - 1) + (__na_rand() % 3); /* 2..4 tick 随机 */
+    } else {
+        __na_scan_cd--;
     }
     if (__na_tgt_valid)
         __na_human_update(__na_tgt_yaw - __na_cur_yaw,
@@ -747,6 +761,15 @@ static void __na_tick(void)
     __na_emit(ay + ry, ap + rp);
 }
 
+/* 打破规整 16.67ms 节拍：base ±30% 随机，反作弊看不到固定周期。
+ * 用 __na_rand()（jiffies 播种），无浮点，纯整数。 */
+static u32 __na_next_delay_ms(void)
+{
+    u32 base = 1000 / __NA_HZ;      /* 16ms */
+    u32 d = base / 3 + 1;           /* 5ms */
+    return base - d + (__na_rand() % (2 * d + 1));  /* 11..21ms */
+}
+
 static void __na_work_fn(struct work_struct *w)
 {
     (void)w;
@@ -756,7 +779,7 @@ static enum hrtimer_restart __na_timer_fn(struct hrtimer *t)
 {
     (void)t;
     schedule_work(&__na_work);
-    hrtimer_forward_now(t, ms_to_ktime(1000 / __NA_HZ));
+    hrtimer_forward_now(t, ms_to_ktime(__na_next_delay_ms()));
     return HRTIMER_RESTART;
 }
 
@@ -862,7 +885,7 @@ static long __na_ctl(struct file *f, unsigned int cmd, unsigned long arg)
         int cnt = 0;
         struct nova_target *tg;
         if (copy_from_user(&q, (void __user *)arg, sizeof(q.index))) return -EFAULT;
-        tg = nova_get_targets(&cnt);
+        tg = __na_gt(&cnt);
         q.n = (u32)cnt;
         memset(&q.t, 0, sizeof(q.t));
         if (tg && q.index < (u32)cnt)
@@ -873,7 +896,7 @@ static long __na_ctl(struct file *f, unsigned int cmd, unsigned long arg)
     case NOVA_AIM_SET_FB: {
         struct nova_aim_fb fb;
         if (copy_from_user(&fb, (void __user *)arg, sizeof(fb))) return -EFAULT;
-        nova_set_fb_size(fb.w, fb.h);
+        __na_sfs(fb.w, fb.h);
         break;
     }
     case NOVA_AIM_CLEAR:
@@ -908,7 +931,7 @@ static int __init __na_init(void)
     INIT_WORK(&__na_work, __na_work_fn);
     hrtimer_init(&__na_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
     __na_timer.function = __na_timer_fn;
-    hrtimer_start(&__na_timer, ms_to_ktime(1000 / __NA_HZ), HRTIMER_MODE_REL);
+    hrtimer_start(&__na_timer, ms_to_ktime(__na_next_delay_ms()), HRTIMER_MODE_REL);
     return misc_register(&__na_misc);
 }
 late_initcall(__na_init);

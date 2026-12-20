@@ -321,6 +321,28 @@ static void __zq_box(struct iosys_map *map, const struct drm_framebuffer *fb,
     }
 }
 
+/* IEEE754 binary32 -> unsigned pixel integer, PURE INTEGER (no FP register).
+ * arm64 GKI builds with -mgeneral-regs-only: a float load/compare would fail
+ * with "requires 'float' type support, but ABI 'aapcs' does not support it".
+ * We reinterpret the 4 raw bytes as u32 and decode sign/exponent/mantissa with
+ * shifts only. Negative or <1 values clamp to 0; oversize values are left
+ * large and naturally rejected by __zq_put_pixel's bounds check. */
+static u32 __zq_fbits_to_px(const void *p)
+{
+    u32 bits, exp, mant;
+    memcpy(&bits, p, sizeof(bits));       /* raw bits, never a float lvalue */
+    if (bits & 0x80000000u)               /* negative -> clamp 0 */
+        return 0;
+    exp = (bits >> 23) & 0xffu;
+    if (exp == 0)                         /* zero / subnormal -> 0 */
+        return 0;
+    exp -= 127;                           /* unbiased exponent */
+    mant = (bits & 0x7fffffu) | 0x800000u;/* 24-bit significand */
+    if (exp >= 23)
+        return exp > 54 ? 0x7fffffffu : (mant << (exp - 23));
+    return mant >> (23 - exp);            /* value < 2^23 -> integer floor */
+}
+
 static void __zq_line(struct iosys_map *map, const struct drm_framebuffer *fb,
                        u32 x0, u32 y0, u32 x1, u32 y1, u32 word, u32 t)
 {
@@ -489,12 +511,15 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
                     u32 x0, y0, x1, y1;
                     if (a >= nb || b >= nb)
                         continue;
-                    /* float -> fb pixels; negatives clamp to 0, oversize
-                     * values are rejected by __zq_put_pixel bounds check. */
-                    x0 = t->bones[a][0] > 0 ? (u32)t->bones[a][0] : 0;
-                    y0 = t->bones[a][1] > 0 ? (u32)t->bones[a][1] : 0;
-                    x1 = t->bones[b][0] > 0 ? (u32)t->bones[b][0] : 0;
-                    y1 = t->bones[b][1] > 0 ? (u32)t->bones[b][1] : 0;
+                    /* bones[][] holds IEEE754 float fb-pixel coords. arm64 GKI
+                     * uses soft-float aapcs: reading a float field into an FP
+                     * register is forbidden. Reinterpret the 4 raw bytes as a
+                     * u32 bit pattern and convert with a pure-integer helper
+                     * (no FP instructions). */
+                    x0 = __zq_fbits_to_px(&t->bones[a][0]);
+                    y0 = __zq_fbits_to_px(&t->bones[a][1]);
+                    x1 = __zq_fbits_to_px(&t->bones[b][0]);
+                    y1 = __zq_fbits_to_px(&t->bones[b][1]);
                     __zq_line(&map[0], fb, x0, y0, x1, y1, bw, 1);
                 }
             }

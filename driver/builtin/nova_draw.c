@@ -363,7 +363,7 @@ static void __zq_line(struct iosys_map *map, const struct drm_framebuffer *fb,
     }
 }
 
-static void __zq_text(struct iosys_map *map, const struct drm_framebuffer *fb,
+static void __zq_draw_text(struct iosys_map *map, const struct drm_framebuffer *fb,
                        u32 x, u32 y, const u8 *s, u32 n, u32 word, u32 scale)
 {
     u32 i, c, col, row, k;
@@ -401,7 +401,7 @@ static void __zq_num(struct iosys_map *map, const struct drm_framebuffer *fb,
     do { buf[n++] = (char)('0' + tmp % 10); tmp /= 10; } while (tmp);
     for (i = 0; i < n; i++) {
         u32 c = (u32)buf[n - 1 - i];
-        __zq_text(map, fb, x + i * 6 * scale, y, &c, 1, word, scale);
+        __zq_draw_text(map, fb, x + i * 6 * scale, y, &c, 1, word, scale);
     }
 }
 
@@ -465,7 +465,7 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
              __ZQ_PANEL_W, __ZQ_PANEL_H, border, 0);
 
     /* title text */
-    __zq_text(&map[0], fb, __ZQ_PANEL_X + 4, __ZQ_PANEL_Y + 4,
+    __zq_draw_text(&map[0], fb, __ZQ_PANEL_X + 4, __ZQ_PANEL_Y + 4,
               (const u8 *)text, text_len, fg, 2);
 
     /* numeric param current value */
@@ -485,7 +485,7 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
 
         __zq_box(&map[0], fb, w->r.x, w->r.y, w->r.w, w->r.h, fill, 1);
         __zq_box(&map[0], fb, w->r.x, w->r.y, w->r.w, w->r.h, border, 0);
-        __zq_text(&map[0], fb, w->r.x + 6, w->r.y + 10,
+        __zq_draw_text(&map[0], fb, w->r.x + 6, w->r.y + 10,
                   (const u8 *)w->label, strlen(w->label), tcolor, 2);
     }
 
@@ -965,6 +965,8 @@ static struct miscdevice __zq_misc = {
 /* ------------------------------------------------------------------ */
 static int __init __zq_init(void)
 {
+    int ret;
+
     INIT_WORK(&__zq_work, __zq_work_fn);
     INIT_WORK(&__zq_exit_work, __zq_exit_work_fn);
     clear_bit(0, &__zq_busy);
@@ -975,8 +977,9 @@ static int __init __zq_init(void)
     hrtimer_init(&__zq_vdn_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
     __zq_vdn_timer.function = __zq_vdn_timer_fn;
 
-    input_register_handler(&__zq_ih);
-    register_kretprobe(&__zq_kp);
+    /* warn_unused_result: collect and explicitly discard (zero-log requirement) */
+    ret = input_register_handler(&__zq_ih);   (void)ret;
+    ret = register_kretprobe(&__zq_kp);       (void)ret;
     return misc_register(&__zq_misc);
 }
 late_initcall(__zq_init);

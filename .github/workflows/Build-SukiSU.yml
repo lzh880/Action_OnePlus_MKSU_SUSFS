@@ -228,6 +228,19 @@ jobs:
           #   改为真实目录复制: Kconfig/Makefile/源码随 common 一起被复制到 super_kernel, 断链消除。
           rm -rf common/drivers/kernelsu 2>/dev/null || true
           cp -a KernelSU/kernel common/drivers/kernelsu
+          # ★ 修复 uapi/app_profile.h 缺失(爸爸 2026-12-20 定位):
+          #   上游 SukiSU-Nova 改名后, kernel/policy/allowlist.h 用
+          #   #include "uapi/app_profile.h", 而该头文件在仓库根目录 uapi/ 下,
+          #   不在 kernel/ 内。kernel/include/uapi 是指向 ../../uapi 的软链,
+          #   cp -a 真实目录复制后软链指向 common/drivers/uapi(不存在)。
+          #   Kbuild: ccflags-y += -I$(KSU_KERNEL_DIR) -I$(KSU_KERNEL_DIR)/include,
+          #   内置编译时 KSU_KERNEL_DIR = $(srctree)/drivers/kernelsu,
+          #   故 include 搜索路径为 kernelsu/ 与 kernelsu/include/。
+          #   两处都放 uapi/: 前者供 -I$(KSU_KERNEL_DIR) 直接命中,
+          #   后者修好软链 kernel/include/uapi->../../uapi 的目标(供 -I.../include)。
+          cp -a KernelSU/uapi common/drivers/uapi
+          cp -a KernelSU/uapi common/drivers/kernelsu/uapi
+          echo "[OK] uapi mounted: $(ls common/drivers/kernelsu/uapi/app_profile.h) / $(ls common/drivers/kernelsu/include/uapi/app_profile.h)"
           echo "[OK] kernelsu mounted as real dir: $(ls common/drivers/kernelsu/Kconfig)"
           grep -q "kernelsu" common/drivers/Makefile || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> common/drivers/Makefile
           grep -q 'source "drivers/kernelsu/Kconfig"' common/drivers/Kconfig || sed -i "/endmenu/i\source \"drivers/kernelsu/Kconfig\"" common/drivers/Kconfig

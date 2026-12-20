@@ -400,7 +400,7 @@ static void __zq_num(struct iosys_map *map, const struct drm_framebuffer *fb,
     tmp = val;
     do { buf[n++] = (char)('0' + tmp % 10); tmp /= 10; } while (tmp);
     for (i = 0; i < n; i++) {
-        u32 c = (u32)buf[n - 1 - i];
+        u8 c = (u8)buf[n - 1 - i];
         __zq_draw_text(map, fb, x + i * 6 * scale, y, &c, 1, word, scale);
     }
 }

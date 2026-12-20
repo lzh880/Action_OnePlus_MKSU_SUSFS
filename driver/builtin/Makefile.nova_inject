@@ -1,0 +1,2 @@
+# nova_inject - built-in only. Never emit a .ko.
+obj-y += nova_inject.o

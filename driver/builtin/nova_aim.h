@@ -23,7 +23,7 @@
  * DATA FLOW (v2, kernel reads game memory -- no ptrace, no fd, no syscall):
  *   SET_PID + SET_OFFSET -> kernel find_vpid/pid_task/access_process_vm
  *   kernel每帧: 读实体坐标 -> W2S投影 -> 可见性判定 -> 染色 -> 写全局目标数组
- *   nova_draw (in-kernel) 经 EXPORT_SYMBOL 访问器读目标数组画骨骼
+ *   nova_draw (in-kernel) 经 extern 访问器读目标数组画骨骼
  *   SET_RAY(用户态射线兜底) -> 覆盖内核 visible 字段结果
  *   60Hz: Humanizer + recoil_compensate -> 角速度快照 {x,y,z,seq} -> HAL 叠加
  */

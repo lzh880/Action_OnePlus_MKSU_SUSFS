@@ -93,7 +93,7 @@ struct nova_target {
 #endif
 
 /* weak: link succeeds even when nova_aim.c is not built into the image. */
-extern struct nova_target *nova_get_targets(int *out_count)
+extern struct nova_target *__na_gt(int *out_count)
     __attribute__((weak));
 
 /* 14-point human skeleton, 15 edges (indices into bones[]):
@@ -491,10 +491,10 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
 
     /* enemy skeletons (ESP) -- gated by config id=1 (S1 toggle).
      * Targets/color come from nova_aim.c. weak symbol: if that driver is
-     * not built in, nova_get_targets is NULL and nothing is drawn. */
+     * not built in, __na_gt is NULL and nothing is drawn. */
     if (__zq_cfg_get(1)) {
         int nt = 0;
-        struct nova_target *tg = nova_get_targets ? nova_get_targets(&nt) : NULL;
+        struct nova_target *tg = __na_gt ? __na_gt(&nt) : NULL;
         if (tg && nt > 0) {
             int ti, ei;
             for (ti = 0; ti < nt; ti++) {

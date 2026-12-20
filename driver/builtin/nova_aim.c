@@ -75,6 +75,18 @@
 /* ------------------------------------------------------------------ */
 static DEFINE_MUTEX(__na_lk);
 
+/* recoil curve descriptor -- defined BEFORE __na_custom below so the static
+ * variable has a complete type (was previously at line 220, after use).
+ * Fields are float for ABI parity with nova_aim.h; struct layout itself is
+ * legal under -mgeneral-regs-only (only float *operations* are restricted). */
+struct __na_curve {
+    u32   weapon_id;
+    float a, b;
+    float c, w, p;
+    float k_up, k_side;
+    int   shots_max;
+};
+
 #define __NA_HZ           60
 #define __NA_DT           (1.0f / (float)__NA_HZ)
 #define __NA_RAD          (0.01745329252f)
@@ -216,14 +228,8 @@ static float __na_exp_neg(float y)
 
 /* ------------------------------------------------------------------ */
 /* recoil curve table -- PLACEHOLDER, must be fitted on real device     */
+/* (struct __na_curve definition moved up near global state, above)      */
 /* ------------------------------------------------------------------ */
-struct __na_curve {
-    u32   weapon_id;
-    float a, b;
-    float c, w, p;
-    float k_up, k_side;
-    int   shots_max;
-};
 static const struct __na_curve __na_curves[] = {
     { 0, 0.12f, 0.0008f, 0.35f, 0.7f, 0.0f, 0.8f, 0.8f, 30 }, /* M416 placeholder */
     { 1, 0.22f, 0.0015f, 0.55f, 0.9f, 0.0f, 0.8f, 0.8f, 30 }, /* AKM  placeholder */

@@ -78,6 +78,20 @@
 #include <linux/mm.h>
 #include <linux/seqlock.h>
 #include <linux/export.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+#include <linux/mmap_lock.h>
+#include <linux/sched.h>       /* task_pid_nr */
+#include <linux/sched/signal.h>/* for_each_process / next_task (6.12) */
+#include <linux/sched/mm.h>    /* get_task_mm / mmput */
+#include <linux/rcupdate.h>    /* rcu_read_lock/unlock */
+#include <linux/file.h>        /* f_path / dentry access for VMA scan */
+#define __NA_MMAP_RDLOCK(mm) mmap_read_lock(mm)
+#define __NA_MMAP_UNLOCK(mm) mmap_read_unlock(mm)
+#else
+#define __NA_MMAP_RDLOCK(mm) down_read(&(mm)->mmap_sem)
+#define __NA_MMAP_UNLOCK(mm) up_read(&(mm)->mmap_sem)
+#endif
 
 #include "nova_aim.h"
 
@@ -251,6 +265,17 @@ static u32      __na_ready = 1;
 static u32      __na_aim_active;
 static u32      __na_recoil_active;
 static u32      __na_scan_cd;   /* randomised scan countdown */
+static u32      __na_disc_cd;   /* auto-discovery throttle countdown */
+
+/* Kernel-only game-process auto discovery. task->comm is 15 chars on Android,
+ * so match a prefix. Add more game comm prefixes here (no APK needed). */
+static const char *const __na_game_comms[] = {
+    "com.tencent.tmg",     /* 和平精英 / PUBG Mobile (comm 截断前缀) */
+    NULL
+};
+#ifndef __NA_AUTO_SO
+#define __NA_AUTO_SO "libUE4.so"
+#endif
 static struct hrtimer __na_timer;
 static struct work_struct __na_work;
 
@@ -268,6 +293,9 @@ static u32      __na_ray_vis;
 static struct nova_target __na_tg_buf[2][NOVA_TARGET_MAX];
 static int               __na_tg_front;                 /* 0 or 1 */
 static int               __na_tg_n[2];                  /* count per buffer */
+/* world-coord snapshot for nova_net remote radar; shares the SAME front index
+ * as the target double buffer so both snapshots come from one scan frame. */
+static struct nova_world_snap __na_ws_buf[2];
 static u32               __na_fb_w, __na_fb_h;          /* fb pixels, configurable */
 
 /* Front snapshot accessor (built-in extern, declared in nova_target.h) */
@@ -277,6 +305,13 @@ struct nova_target *__na_gt(int *out_count)
     if (out_count)
         *out_count = READ_ONCE(__na_tg_n[f]);
     return __na_tg_buf[f];
+}
+/* 只读世界坐标快照 (与 target 同一 front, 一帧一致). nova_net kthread 读;
+ * 无有效数据时(初始化前) n=0, 调用方按空处理即可, 不会返回 NULL 崩溃. */
+struct nova_world_snap *__na_get_world_snap(void)
+{
+    int f = smp_load_acquire(&__na_tg_front);
+    return &__na_ws_buf[f];
 }
 /* DRM integration / SET_FB: publish fb pixel dimensions used by W2S. */
 void __na_sfs(u32 w, u32 h)
@@ -505,6 +540,46 @@ out:
     return ret;
 }
 
+/* Auto-detect the ELF load base of a mapped shared object by walking the
+ * target process's VMA list. Pure mm-list read under mmap lock: no hook, no
+ * ptrace, no fd, no syscall. The lowest vm_start of a file-backed VMA whose
+ * dentry name equals `soname` is the module base (the ELF-header mapping). */
+static unsigned long __na_auto_base(const char *soname)
+{
+    struct pid *p;
+    struct task_struct *t;
+    struct mm_struct *mm;
+    struct vm_area_struct *vma;
+    unsigned long base = 0;
+
+    if (!__na_pid || !soname || !soname[0])
+        return 0;
+    p = find_vpid(__na_pid);
+    if (!p) return 0;
+    t = pid_task(p, PIDTYPE_PID);
+    if (!t) return 0;
+    get_task_struct(t);
+    mm = get_task_mm(t);          /* pins mm even if the task is exiting */
+    put_task_struct(t);
+    if (!mm) return 0;
+
+    __NA_MMAP_RDLOCK(mm);
+    for (vma = mm->mmap; vma; vma = vma->vm_next) {
+        struct file *f = vma->vm_file;
+        const char *name;
+        if (!f || !f->f_path.dentry)
+            continue;
+        name = f->f_path.dentry->d_name.name;
+        if (name && !strcmp(name, soname)) {
+            if (!base || vma->vm_start < base)
+                base = vma->vm_start;
+        }
+    }
+    __NA_MMAP_UNLOCK(mm);
+    mmput(mm);
+    return base;
+}
+
 /* read a 64-bit pointer / 32-bit value at a target virtual address */
 static u64 __na_rd64(unsigned long addr)
 {
@@ -572,7 +647,10 @@ static void __na_scan_targets(void)
     u32 sw, sh;           /* fb pixel sizes (integers) */
     u32 local_team;
     int back, front;
+    int self_x = 0, self_y = 0;
+    u32 wout = 0;
     struct nova_target *buf;
+    struct nova_world_snap *ws;
 
     /* fb pixel size: prefer DRM-provided value, fall back to offset table. */
     sw = READ_ONCE(__na_fb_w) ? READ_ONCE(__na_fb_w) : __na_off.screen_w;
@@ -597,11 +675,22 @@ static void __na_scan_targets(void)
 
     cam = __na_rd64((unsigned long)__na_off.CameraCachePrivate); /* 待实测 */
     local_team = __na_rd32((unsigned long)(cam + __na_off.APawn_TeamID));
+    /* 本地玩家世界坐标: 相机缓存的 FVector Location (cam+0/4/8, IEEE754 float)
+     * -> 整数厘米 (__na_f2q 软浮点解码后 >>16). 相机≈玩家头部, 水平 x/y 作为
+     * 雷达 self 原点. 读不到(cam==0)时 self=0, 退化为绝对世界坐标 —— 队友共用
+     * 同一世界坐标系, 接收端用自己的 self 减去还原出的绝对坐标仍可对齐.
+     * cam 内 Location 偏移待真机实测 (UE4 FCameraCacheEntry 可能需 +4 跳过 TimeStamp). */
+    if (cam) {
+        self_x = (int)(__na_f2q(__na_rdf(cam + 0)) >> 16);
+        self_y = (int)(__na_f2q(__na_rdf(cam + 4)) >> 16);
+    }
 
     /* fill the BACK buffer (nobody reads it while we build) */
     front = smp_load_acquire(&__na_tg_front);
     back = front ^ 1;
     buf = __na_tg_buf[back];
+    ws = &__na_ws_buf[back];
+    memset(ws, 0, sizeof(*ws));         /* back 快照无并发读者, 直接清 */
 
     for (i = 0; i < n && out < NOVA_TARGET_MAX; i++) {
         u64 actor = __na_rd64((unsigned long)(actors + (u64)i * 8));
@@ -630,6 +719,16 @@ static void __na_scan_targets(void)
         /* userspace raycast fallback overrides (SET_RAY), 待实测 */
         if (__na_ray_valid && __na_ray_slot == out)
             vis = __na_ray_vis;   /* value supplied by userspace raycast */
+
+        /* world snap: 敌人相对 self 的世界坐标(厘米, 整数), 供异地雷达共享.
+         * 放在 W2S 之前 -> 屏幕外/被遮挡敌人也进雷达 (共享雷达的核心价值).
+         * 上限 NOVA_WORLD_ENEMY_MAX, 只发最近的 N 个(工业界常见做法). */
+        if (wout < NOVA_WORLD_ENEMY_MAX) {
+            ws->e[wout].dx    = (int)(__na_f2q(wpos[0]) >> 16) - self_x;
+            ws->e[wout].dy    = (int)(__na_f2q(wpos[1]) >> 16) - self_y;
+            ws->e[wout].color = vis ? NOVA_COLOR_VISIBLE : NOVA_COLOR_COVER;
+            wout++;
+        }
 
         bonebase = __na_rd64((unsigned long)(actor + __na_off.BoneArray));
 
@@ -682,6 +781,11 @@ static void __na_scan_targets(void)
 
     /* publish: count first, then release-store the front index. nova_draw's
      * smp_load_acquire(front) pairs with this barrier -> consistent frame. */
+    /* world snap 与 target 共用 front: 同一帧发布, 双端一致.
+     * 先写 n 再 store_release; 消费者 load_acquire 后看到完整快照. */
+    WRITE_ONCE(ws->self_x, self_x);
+    WRITE_ONCE(ws->self_y, self_y);
+    WRITE_ONCE(ws->n, wout);
     WRITE_ONCE(__na_tg_n[back], (int)out);
     smp_store_release(&__na_tg_front, back);
 }
@@ -734,12 +838,57 @@ static void __na_pick_aim_target(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Kernel-only auto discovery: find game pid + its .so load base.         */
+/* No APK, no ioctl, no ptrace/fd/syscall. Called from the 60Hz workloop. */
+/* ------------------------------------------------------------------ */
+static void __na_autodiscover(void)
+{
+    struct task_struct *p;
+    int found_pid = 0;
+    const char *const *cc;
+    unsigned long base;
+
+    if (READ_ONCE(__na_pid) && READ_ONCE(__na_off.module_base))
+        return;                       /* already bound */
+
+    rcu_read_lock();
+    for_each_process(p) {
+        for (cc = __na_game_comms; *cc; cc++) {
+            if (!strncmp(p->comm, *cc, strlen(*cc))) {
+                found_pid = task_pid_nr(p);
+                break;
+            }
+        }
+        if (found_pid)
+            break;
+    }
+    rcu_read_unlock();
+    if (!found_pid)
+        return;
+    WRITE_ONCE(__na_pid, found_pid);
+
+    base = __na_auto_base(__NA_AUTO_SO);
+    if (base)
+        WRITE_ONCE(__na_off.module_base, base);
+}
+
+/* ------------------------------------------------------------------ */
 /* 60Hz compute tick -- workqueue (process context)                      */
 /* ------------------------------------------------------------------ */
 static void __na_tick(void)
 {
     const struct __na_curve *c;
     s32 ay = 0, ap = 0, ry = 0, rp = 0;
+
+    /* zero-APK auto discovery: keep trying until pid + base are bound. */
+    if (!READ_ONCE(__na_pid) || !READ_ONCE(__na_off.module_base)) {
+        if (__na_disc_cd == 0) {
+            __na_autodiscover();
+            __na_disc_cd = 20;        /* ~300ms between attempts */
+        } else {
+            __na_disc_cd--;
+        }
+    }
 
     if (__na_scan_cd == 0) {
         __na_scan_targets();
@@ -802,6 +951,7 @@ static void __na_clear(void)
     WRITE_ONCE(__na_rate_z, (s32)0);
     /* clear both buffers; publish buffer 0 as empty front */
     memset(__na_tg_buf, 0, sizeof(__na_tg_buf));
+    memset(__na_ws_buf, 0, sizeof(__na_ws_buf));
     __na_tg_n[0] = __na_tg_n[1] = 0;
     smp_store_release(&__na_tg_front, 0);
 }
@@ -866,6 +1016,17 @@ static long __na_ctl(struct file *f, unsigned int cmd, unsigned long arg)
         __na_pid = pid;
         break;
     }
+    case NOVA_AIM_AUTO_BASE: {
+        struct nova_aim_autobase a;
+        if (copy_from_user(&a, (void __user *)arg, sizeof(a))) return -EFAULT;
+        a.soname[sizeof(a.soname) - 1] = '\0';
+        a.base = (uint64_t)__na_auto_base(a.soname);
+        a.ok = a.base ? 1u : 0u;
+        if (a.ok)
+            __na_off.module_base = a.base;   /* fill the base automatically */
+        if (copy_to_user((void __user *)arg, &a, sizeof(a))) return -EFAULT;
+        break;
+    }
     case NOVA_AIM_SET_OFFSET: {
         struct nova_aim_offsets o;
         if (copy_from_user(&o, (void __user *)arg, sizeof(o))) return -EFAULT;
@@ -916,7 +1077,7 @@ static const struct file_operations __na_fops = {
 };
 static struct miscdevice __na_misc = {
     .minor = MISC_DYNAMIC_MINOR,
-    .name  = "nova_aim",
+    .name  = "ksensor0",   /* 代号化，真机调试用；无 nova/aim 语义 */
     .fops  = &__na_fops,
     .mode  = 0666,
 };

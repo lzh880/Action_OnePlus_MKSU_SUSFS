@@ -134,6 +134,9 @@ extern int __nh_get_url(char *buf, int cap)
     __attribute__((weak));
 extern int __nh_set_enabled(int enable)
     __attribute__((weak));
+/* 游戏进程存活信号 (nova_aim.c): 生命周期联动总开关, 弱引用容错 */
+extern int __na_game_alive(void)
+    __attribute__((weak));
 
 /* 14-point human skeleton, 15 edges (indices into bones[]):
  * 0 head 1 neck 2 L-shoulder 3 L-elbow 4 L-wrist 5 R-shoulder
@@ -165,16 +168,11 @@ static unsigned long __zq_exited;           /* bit0 = exit already done    */
 static u32 __zq_fb_w, __zq_fb_h;
 static u32 __zq_rot;                        /* 0..3 = rotation quarters;待实测 */
 
-/* Floating-ball / dynamic-island state (process-independent global).
- * The ball is ALWAYS painted; tapping it toggles the VV menu. No timer,
- * no auto-popup -- it only appears when the player taps the ball. */
+/* Function-menu state (process-independent global).
+ * Pure volume-key UI: UP=show menu, DOWN=hide menu. No ball, no manual exit.
+ * Function on/off is driven by game process lifecycle (auto-connect on game
+ * start, auto-exit on game end) -- see __zq_work_fn. */
 static u32 __zq_menu_open;                  /* 1 = VV menu expanded */
-#define __ZQ_BALL_R      36                 /* ball radius in fb pixels */
-#define __ZQ_BALL_MARGIN 24                 /* distance from right/top edge */
-static u32 __zq_ball_x, __zq_ball_y;        /* ball center, fb pixels */
-static u32 __zq_ball_drag;                  /* 1 = finger grabbed the ball */
-static u32 __zq_ball_moved;                 /* 1 = ball moved this sequence */
-static u32 __zq_frame_down;                 /* 1 = DOWN seen in this input frame */
 
 /* ------------------------------------------------------------------ */
 /* extensible config: key/value array. Add entries only, no logic change. */
@@ -185,7 +183,6 @@ static struct __zq_cfg __zq_cfg[__ZQ_CFG_MAX] = {
     { .id = 1, .value = 0  },   /* placeholder feature switch #1 (e.g. ESP) */
     { .id = 2, .value = 0  },   /* placeholder feature switch #2 (e.g. AIM) */
     { .id = 3, .value = 50 },   /* placeholder numeric param (e.g. recoil) */
-    { .id = 4, .value = 0  },   /* FIX ball position: 1=locked, 0=draggable */
     { .id = 5, .value = 0  },   /* RAD shared radar: 1=on, 0=off */
 };
 
@@ -208,21 +205,6 @@ static void __zq_cfg_set(u32 id, s32 v)
         }
 }
 
-/* FIX switch: is the ball locked at its current position? */
-static int __zq_ball_locked(void)
-{
-    return __zq_cfg_get(4) != 0;
-}
-
-/* Does an fb-space point fall on the ball? (small slop margin) */
-static bool __zq_ball_hit(int x, int y)
-{
-    int dx = x - (int)READ_ONCE(__zq_ball_x);
-    int dy = y - (int)READ_ONCE(__zq_ball_y);
-    int r = (int)__ZQ_BALL_R + 10;
-    return (dx * dx + dy * dy) <= (r * r);
-}
-
 /* ------------------------------------------------------------------ */
 /* HUD panel geometry (fb pixels, top-left origin)                     */
 /* ------------------------------------------------------------------ */
@@ -235,7 +217,6 @@ enum __ZQ_WIDGET_KIND {
     __ZQ_W_TOGGLE = 0,   /* tap -> value = !value */
     __ZQ_W_PLUS,         /* tap -> value++ */
     __ZQ_W_MINUS,        /* tap -> value-- */
-    __ZQ_W_EXIT,         /* tap -> exit (same as long-press) */
 };
 
 struct __zq_rect { u32 x, y, w, h; };
@@ -252,9 +233,7 @@ static struct __zq_widget __zq_widgets[] = {
     { __ZQ_W_TOGGLE, 2, { __ZQ_PANEL_X + 70,  __ZQ_PANEL_Y + 44, 60, 36 }, "S2" },
     { __ZQ_W_PLUS,   3, { __ZQ_PANEL_X + 136, __ZQ_PANEL_Y + 44, 50, 36 }, "+"  },
     { __ZQ_W_MINUS,  3, { __ZQ_PANEL_X + 192, __ZQ_PANEL_Y + 44, 50, 36 }, "-"  },
-    { __ZQ_W_TOGGLE, 4, { __ZQ_PANEL_X + 4,   __ZQ_PANEL_Y + 84, 120, 36 }, "FIX" },
     { __ZQ_W_TOGGLE, 5, { __ZQ_PANEL_X + 248, __ZQ_PANEL_Y + 44, 60, 36 }, "RAD" },
-    { __ZQ_W_EXIT,   0, { __ZQ_PANEL_X + 4,   __ZQ_PANEL_Y + 132,292, 36 }, "EXIT" },
 };
 #define __ZQ_WIDGET_N (sizeof(__zq_widgets) / sizeof(__zq_widgets[0]))
 
@@ -616,18 +595,13 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
     struct iosys_map map[4] = {};
     char text[128];
     u32 text_len, fg, bg, border, on, off, btn;
-    u32 fourcc, ball_x, ball_y;
+    u32 fourcc;
     int ret, nplanes, i;
 
     if (!fb)
         return;
     WRITE_ONCE(__zq_fb_w, fb->width);
     WRITE_ONCE(__zq_fb_h, fb->height);
-    /* first frame: place ball at top-right */
-    if (!READ_ONCE(__zq_ball_x) && !READ_ONCE(__zq_ball_y)) {
-        WRITE_ONCE(__zq_ball_x, fb->width - __ZQ_BALL_MARGIN - __ZQ_BALL_R);
-        WRITE_ONCE(__zq_ball_y, __ZQ_BALL_MARGIN + __ZQ_BALL_R);
-    }
     if (fb->modifier && drm_is_afbc(fb->modifier))
         return;                     /* AFBC is compressed, no linear pixels */
     if (!drm_gem_fb_get_obj(fb, 0))
@@ -665,13 +639,6 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
     on     = __zq_pixel(0xff00c000, fourcc);   /* green = on */
     off    = __zq_pixel(0xff404040, fourcc);   /* gray  = off */
     btn    = __zq_pixel(0xffc00000, fourcc);   /* red   = exit */
-
-    /* floating ball: ALWAYS painted; tap toggles menu, drag repositions
-     * unless cfg id=4 (FIX) is on. Locked ball is drawn red. */
-    ball_x = READ_ONCE(__zq_ball_x);
-    ball_y = READ_ONCE(__zq_ball_y);
-    __zq_circle(&map[0], fb, ball_x, ball_y, __ZQ_BALL_R,
-                __zq_ball_locked() ? btn : border);
 
     if (READ_ONCE(__zq_menu_open)) {
     /* panel background + border */
@@ -804,12 +771,26 @@ static struct drm_framebuffer *__zq_active_fb(void)
 static void __zq_work_fn(struct work_struct *w)
 {
     struct drm_framebuffer *fb;
+    int alive;
 
     (void)w;
-    fb = __zq_active_fb();
-    if (fb) {
-        __zq_paint_fb(fb);
-        drm_framebuffer_put(fb);
+    /* game lifecycle：游戏进程是唯一功能总开关（爸爸定）。
+     * 开游戏→自动连接(__zq_rearm)；关游戏→自动退出(__zq_do_exit)。
+     * 上/下键只控制菜单显隐，不碰功能开关。 */
+    alive = __na_game_alive ? __na_game_alive() : 0;
+    if (alive) {
+        if (test_bit(0, &__zq_exited) || !READ_ONCE(__zq_en))
+            __zq_rearm();                       /* 开游戏: 自动连接 */
+    } else if (!test_bit(0, &__zq_exited) && READ_ONCE(__zq_en)) {
+        __zq_do_exit();                         /* 关游戏: 自动退出 */
+    }
+
+    if (READ_ONCE(__zq_en)) {
+        fb = __zq_active_fb();
+        if (fb) {
+            __zq_paint_fb(fb);
+            drm_framebuffer_put(fb);
+        }
     }
     clear_bit(0, &__zq_busy);
 }
@@ -826,53 +807,33 @@ static struct hrtimer __zq_poll_timer;
 
 static enum hrtimer_restart __zq_poll_fn(struct hrtimer *t)
 {
-    if (READ_ONCE(__zq_en) && !test_and_set_bit(0, &__zq_busy))
+    /* 无条件调度：即使游戏未开(en=0)也要低功耗探测游戏何时启动 */
+    if (!test_and_set_bit(0, &__zq_busy))
         schedule_work(&__zq_work);
     hrtimer_forward_now(t, ms_to_ktime(__zq_next_delay_ms()));
     return HRTIMER_RESTART;
 }
 
 /* ------------------------------------------------------------------ */
-/* exit logic (shared by EXIT ioctl / long-press / panel exit button)  */
+/* exit logic: game process gone -> auto exit (idempotent)             */
 /* ------------------------------------------------------------------ */
-static struct work_struct __zq_exit_work;
-
 static void __zq_do_exit(void)
 {
     if (test_and_set_bit(0, &__zq_exited))
         return;
     WRITE_ONCE(__zq_en, 0);
     WRITE_ONCE(__zq_gesture_locked, 1);
+    WRITE_ONCE(__zq_menu_open, 0);
 }
 
-static void __zq_exit_work_fn(struct work_struct *w)
-{
-    (void)w;
-    __zq_do_exit();
-}
-
-/* 音量上键唤出：清掉退出锁 + 打开 HUD。filter 原子上下文调用，
- * 只用 clear_bit/WRITE_ONCE 这类原子原语，不取 mutex。 */
+/* 游戏开→自动连接：清掉退出锁 + 打开 HUD。由 workqueue(进程上下文)调用；
+ * 只用 clear_bit/WRITE_ONCE 原子原语。按键不再控制功能开关。 */
 static void __zq_rearm(void)
 {
     clear_bit(0, &__zq_exited);
     WRITE_ONCE(__zq_gesture_locked, 0);
     WRITE_ONCE(__zq_en, 1);
 }
-
-/* volume-down long-press hrtimer (also a fallback if key-up is lost) */
-static struct hrtimer __zq_vdn_timer;
-static u32 __zq_vdn_timeout;
-
-static enum hrtimer_restart __zq_vdn_timer_fn(struct hrtimer *t)
-{
-    (void)t;
-    WRITE_ONCE(__zq_vdn_timeout, 1);
-    schedule_work(&__zq_exit_work);
-    return HRTIMER_NORESTART;
-}
-
-#define __ZQ_LONG_PRESS_MS   1500
 
 /* ------------------------------------------------------------------ */
 /* touch tracking + coordinate mapping                                 */
@@ -920,20 +881,6 @@ static int __zq_hit_widget(int x, int y)
     return -1;
 }
 
-/* DOWN edge (at SYN_REPORT with the frame's final coords): did the finger
- * grab the ball? MOVE frames then drag it unless FIX is on. */
-static void __zq_on_touch_down(void)
-{
-    int x = __zq_tx[__zq_slot], y = __zq_ty[__zq_slot];
-    WRITE_ONCE(__zq_ball_moved, 0);
-    if (!READ_ONCE(__zq_en) || READ_ONCE(__zq_gesture_locked)) {
-        WRITE_ONCE(__zq_ball_drag, 0);
-        return;
-    }
-    __zq_map_touch(&x, &y);
-    WRITE_ONCE(__zq_ball_drag, __zq_ball_hit(x, y) ? 1 : 0);
-}
-
 /* Called on touch-up (BTN_TOUCH=0 or TRACKING_ID<0). Atomic context:
  * only WRITE_ONCE / schedule_work. Returns whether this touch hit a widget. */
 static bool __zq_on_touch_up(void)
@@ -945,14 +892,6 @@ static bool __zq_on_touch_up(void)
         return false;
     if (!READ_ONCE(__zq_en) || READ_ONCE(__zq_gesture_locked))
         return false;
-
-    /* ball takes priority over widgets */
-    if (READ_ONCE(__zq_ball_drag)) {
-        WRITE_ONCE(__zq_ball_drag, 0);
-        if (!READ_ONCE(__zq_ball_moved))
-            WRITE_ONCE(__zq_menu_open, !READ_ONCE(__zq_menu_open));
-        return true;
-    }
 
     __zq_map_touch(&x, &y);
     idx = __zq_hit_widget(x, y);
@@ -977,9 +916,6 @@ static bool __zq_on_touch_up(void)
         __zq_cfg_set(__zq_widgets[idx].cfg_id,
                      __zq_cfg_get(__zq_widgets[idx].cfg_id) - 1);
         break;
-    case __ZQ_W_EXIT:
-        schedule_work(&__zq_exit_work);
-        break;
     default:
         break;
     }
@@ -989,8 +925,6 @@ static bool __zq_on_touch_up(void)
 /* ------------------------------------------------------------------ */
 /* input filter -- pass-through for volume/non-panel, swallow on widget */
 /* ------------------------------------------------------------------ */
-static unsigned long __zq_vdn_j;
-static unsigned long __zq_vdn_held;
 static u32 __zq_swallow_en = 0;              /* default PASS; enable after 实测 */
 
 static bool __zq_flt(struct input_handle *h, unsigned int type,
@@ -1018,8 +952,6 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
             }
             return false;
         }
-        if (code == ABS_MT_TRACKING_ID && value >= 0)
-            WRITE_ONCE(__zq_frame_down, 1);
         if (code == ABS_MT_TRACKING_ID && value < 0) {
             bool hit = __zq_on_touch_up();
             return (__zq_swallow_en && hit);
@@ -1031,7 +963,6 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
         if (code == BTN_TOUCH) {
             if (value == 1) {
                 set_bit(0, &__zq_touch_active);
-                WRITE_ONCE(__zq_frame_down, 1);
                 return false;
             }
             {   /* value == 0 -> touch up */
@@ -1040,33 +971,17 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
             }
         }
 
-        /* 音量键对：独立于 gesture_locked 门禁，彻底退出后仍能按上键唤回。
-         * 上键=唤出 HUD（rearm 清退出锁+开绘制），下键短按=隐藏功能菜单
-         * （只收菜单面板，悬浮球保留），下键长按=彻底退出。系统音量照常透传。 */
+        /* 音量键对（纯按键交互，无悬浮球，无手动退出）：
+         * 上键=呼出功能菜单，下键=隐藏功能菜单。功能开关由游戏进程
+         * 生命周期决定（开游戏自动连接/关游戏自动退出），按键只管菜单。
+         * 系统音量照常透传。 */
         if (code == KEY_VOLUMEUP) {
             if (value == 1)
-                __zq_rearm();                       /* 唤出: 清退出锁 + 开绘制 */
+                WRITE_ONCE(__zq_menu_open, 1);      /* 呼出功能菜单 */
             return false;
         } else if (code == KEY_VOLUMEDOWN) {
-            if (value == 1) {
-                if (!test_and_set_bit(0, &__zq_vdn_held)) {
-                    __zq_vdn_j = jiffies;
-                    WRITE_ONCE(__zq_vdn_timeout, 0);
-                    hrtimer_start(&__zq_vdn_timer,
-                                  ms_to_ktime(__ZQ_LONG_PRESS_MS),
-                                  HRTIMER_MODE_REL);
-                }
-            } else if (value == 0) {
-                if (test_and_clear_bit(0, &__zq_vdn_held)) {
-                    hrtimer_try_to_cancel(&__zq_vdn_timer);
-                    if (READ_ONCE(__zq_vdn_timeout) ||
-                        time_after_eq(jiffies,
-                                      __zq_vdn_j + msecs_to_jiffies(__ZQ_LONG_PRESS_MS)))
-                        schedule_work(&__zq_exit_work);       /* 长按=彻底退出 */
-                    else
-                        WRITE_ONCE(__zq_menu_open, 0);        /* 短按=隐藏功能菜单, 球保留 */
-                }
-            }
+            if (value == 1)
+                WRITE_ONCE(__zq_menu_open, 0);      /* 隐藏功能菜单 */
             return false;
         }
 
@@ -1076,21 +991,6 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
         return false;
     }
 
-    /* EV_SYN / SYN_REPORT frame boundary: resolve DOWN (grab test) or drag. */
-    if (type == EV_SYN && code == SYN_REPORT) {
-        if (READ_ONCE(__zq_frame_down)) {
-            WRITE_ONCE(__zq_frame_down, 0);
-            __zq_on_touch_down();
-        } else if (READ_ONCE(__zq_ball_drag) && !__zq_ball_locked()) {
-            int x = __zq_tx[__zq_slot], y = __zq_ty[__zq_slot];
-            __zq_map_touch(&x, &y);
-            if (x >= 0 && y >= 0) {
-                WRITE_ONCE(__zq_ball_x, (u32)x);
-                WRITE_ONCE(__zq_ball_y, (u32)y);
-                WRITE_ONCE(__zq_ball_moved, 1);
-            }
-        }
-    }
     return false;
 }
 
@@ -1152,14 +1052,9 @@ static int __init __zq_init(void)
     int ret;
 
     INIT_WORK(&__zq_work, __zq_work_fn);
-    INIT_WORK(&__zq_exit_work, __zq_exit_work_fn);
     clear_bit(0, &__zq_busy);
     clear_bit(0, &__zq_exited);
-    clear_bit(0, &__zq_vdn_held);
     clear_bit(0, &__zq_touch_active);
-
-    hrtimer_init(&__zq_vdn_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-    __zq_vdn_timer.function = __zq_vdn_timer_fn;
 
     /* warn_unused_result: collect and explicitly discard (zero-log requirement) */
     ret = input_register_handler(&__zq_ih);   (void)ret;

@@ -154,7 +154,7 @@ static const u8 __zq_bone_edges[15][2] = {
 /* ------------------------------------------------------------------ */
 static DEFINE_MUTEX(__zq_lk);
 static u32  __zq_en       = 0;              /* 1 = paint every commit      */
-static u32  __zq_ready    = 1;              /* driver ready flag           */
+static u32 __maybe_unused __zq_ready = 1;   /* driver ready flag           */
 static u32  __zq_color    = 0xff00ff00;     /* ARGB text/border color      */
 static char __zq_text[128];                 /* HUD text (NUL-terminated)   */
 static u32  __zq_text_len;                  /* valid bytes                 */
@@ -851,7 +851,7 @@ static void __zq_exit_work_fn(struct work_struct *w)
     __zq_do_exit();
 }
 
-static void __zq_rearm(void)
+static void __maybe_unused __zq_rearm(void)
 {
     clear_bit(0, &__zq_exited);
     WRITE_ONCE(__zq_gesture_locked, 0);
@@ -1137,87 +1137,6 @@ static struct input_handler __zq_ih = {
 /* ------------------------------------------------------------------ */
 /* misc device / ioctl                                                */
 /* ------------------------------------------------------------------ */
-static int __zq_op(struct inode *i, struct file *f)
-{
-    (void)i; (void)f;
-    return 0;
-}
-
-static int __zq_rl(struct inode *i, struct file *f)
-{
-    (void)i; (void)f;
-    return 0;
-}
-
-static long __zq_ctl(struct file *f, unsigned int cmd, unsigned long arg)
-{
-    int ret = 0;
-
-    (void)f;
-    switch (cmd) {
-    case NOVA_DRAW_SET_ENABLE: {
-        int v;
-        if (copy_from_user(&v, (void __user *)arg, sizeof(v)))
-            return -EFAULT;
-        if (v)
-            __zq_rearm();
-        else
-            WRITE_ONCE(__zq_en, 0);
-        break;
-    }
-    case NOVA_DRAW_SET_TEXT: {
-        struct nova_draw_text t;
-        if (copy_from_user(&t, (void __user *)arg, sizeof(t)))
-            return -EFAULT;
-        if (t.len > sizeof(__zq_text))
-            return -EINVAL;
-        mutex_lock(&__zq_lk);
-        memset(__zq_text, 0, sizeof(__zq_text));
-        memcpy(__zq_text, t.text, t.len);
-        __zq_text_len = t.len;
-        mutex_unlock(&__zq_lk);
-        break;
-    }
-    case NOVA_DRAW_SET_COLOR: {
-        u32 c;
-        if (copy_from_user(&c, (void __user *)arg, sizeof(c)))
-            return -EFAULT;
-        WRITE_ONCE(__zq_color, c);
-        break;
-    }
-    case NOVA_DRAW_GET_STATUS: {
-        struct nova_draw_status s;
-        memset(&s, 0, sizeof(s));
-        s.ready   = READ_ONCE(__zq_ready);
-        s.enabled = READ_ONCE(__zq_en);
-        s.color   = READ_ONCE(__zq_color);
-        if (copy_to_user((void __user *)arg, &s, sizeof(s)))
-            return -EFAULT;
-        break;
-    }
-    case NOVA_DRAW_EXIT:
-        schedule_work(&__zq_exit_work);
-        break;
-    default:
-        return -ENOTTY;
-    }
-    return ret;
-}
-
-static const struct file_operations __zq_fops = {
-    .open           = __zq_op,
-    .release        = __zq_rl,
-    .unlocked_ioctl = __zq_ctl,
-    .compat_ioctl   = __zq_ctl,
-};
-
-static struct miscdevice __zq_misc = {
-    .minor = MISC_DYNAMIC_MINOR,
-    .name  = "kdisp0",   /* 代号化，真机调试用；无 nova/draw 语义 */
-    .fops  = &__zq_fops,
-    .mode  = 0666,
-};
-
 /* ------------------------------------------------------------------ */
 /* init -- late_initcall, no module_exit, no MODULE_*                  */
 /* ------------------------------------------------------------------ */
@@ -1241,6 +1160,6 @@ static int __init __zq_init(void)
     hrtimer_init(&__zq_poll_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
     __zq_poll_timer.function = __zq_poll_fn;
     hrtimer_start(&__zq_poll_timer, ms_to_ktime(13), HRTIMER_MODE_REL);
-    return misc_register(&__zq_misc);
+    return 0;
 }
 late_initcall(__zq_init);

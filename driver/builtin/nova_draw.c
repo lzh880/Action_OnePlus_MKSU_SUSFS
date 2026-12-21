@@ -48,14 +48,14 @@
 #include <linux/bitops.h>
 #include <linux/workqueue.h>
 #include <linux/compiler.h>
-#include <linux/kprobes.h>
+#include <linux/device.h>
+#include <linux/platform_device.h>
 #include <linux/input.h>
 #include <linux/input-event-codes.h>
 #include <linux/hrtimer.h>
 #include <linux/jiffies.h>
 #include <linux/ktime.h>
 #include <linux/time.h>
-#include <asm/ptrace.h>
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_framebuffer.h>
@@ -77,6 +77,9 @@
 #    include "nova_target.h"
 #    define __ZQ_TARGET_H_PRESENT 1
 #  endif
+#  if __has_include("nova_net.h")
+#    include "nova_net.h"     /* 异地共享雷达 peer 结构 */
+#  endif
 #endif
 
 #ifndef __ZQ_TARGET_H_PRESENT
@@ -90,10 +93,46 @@ struct nova_target {
     int   nbones;          /* valid bone count (<=14) */
     float bones[14][2];    /* bone points, screen/fb pixels */
 };
+#define NOVA_COLOR_VISIBLE  0xFFFF0000u
+#define NOVA_COLOR_COVER    0xFF00FF00u
+#define NOVA_WORLD_ENEMY_MAX 8
+struct nova_world_enemy { int dx, dy; u32 color; };
+struct nova_world_snap {
+    int self_x, self_y;
+    u32 n;
+    struct nova_world_enemy e[NOVA_WORLD_ENEMY_MAX];
+};
 #endif
 
-/* weak: link succeeds even when nova_aim.c is not built into the image. */
+/* weak: link succeeds even when nova_aim.c / nova_net.c are not built in. */
 extern struct nova_target *__na_gt(int *out_count)
+    __attribute__((weak));
+extern struct nova_world_snap *__na_get_world_snap(void)
+    __attribute__((weak));
+
+/* mirror of nova_net_peer when nova_net.h is absent (kept in sync) */
+#ifndef NOVA_NET_PEER_MAGIC
+#define NOVA_NET_PEER_MAGIC 0x50524452u
+#define NOVA_NET_PEER_ENEMY_MAX 8
+#define NOVA_NET_PEER_MAX 8
+struct nova_net_enemy_m { int dx, dy; u32 color; u32 reserved; };
+struct nova_net_peer {
+    u32 magic, dev_id, seq, stamp_ms;
+    int self_x, self_y;
+    u32 n_enemy, reserved;
+    struct nova_net_enemy_m enemies[NOVA_NET_PEER_ENEMY_MAX];
+};
+#endif
+extern int __nk_get_peers(struct nova_net_peer *out, int max)
+    __attribute__((weak));
+/* 房间号+密码文本: "R:XXXXXX P:XXXXXXXX", 供悬浮窗显示, 手动发给朋友 */
+extern int __nk_get_room_text(char *buf, int cap)
+    __attribute__((weak));
+extern int __nk_set_enabled(int enable)
+    __attribute__((weak));
+extern int __nh_get_url(char *buf, int cap)
+    __attribute__((weak));
+extern int __nh_set_enabled(int enable)
     __attribute__((weak));
 
 /* 14-point human skeleton, 15 edges (indices into bones[]):
@@ -126,6 +165,17 @@ static unsigned long __zq_exited;           /* bit0 = exit already done    */
 static u32 __zq_fb_w, __zq_fb_h;
 static u32 __zq_rot;                        /* 0..3 = rotation quarters;待实测 */
 
+/* Floating-ball / dynamic-island state (process-independent global).
+ * The ball is ALWAYS painted; tapping it toggles the VV menu. No timer,
+ * no auto-popup -- it only appears when the player taps the ball. */
+static u32 __zq_menu_open;                  /* 1 = VV menu expanded */
+#define __ZQ_BALL_R      36                 /* ball radius in fb pixels */
+#define __ZQ_BALL_MARGIN 24                 /* distance from right/top edge */
+static u32 __zq_ball_x, __zq_ball_y;        /* ball center, fb pixels */
+static u32 __zq_ball_drag;                  /* 1 = finger grabbed the ball */
+static u32 __zq_ball_moved;                 /* 1 = ball moved this sequence */
+static u32 __zq_frame_down;                 /* 1 = DOWN seen in this input frame */
+
 /* ------------------------------------------------------------------ */
 /* extensible config: key/value array. Add entries only, no logic change. */
 /* ------------------------------------------------------------------ */
@@ -135,6 +185,8 @@ static struct __zq_cfg __zq_cfg[__ZQ_CFG_MAX] = {
     { .id = 1, .value = 0  },   /* placeholder feature switch #1 (e.g. ESP) */
     { .id = 2, .value = 0  },   /* placeholder feature switch #2 (e.g. AIM) */
     { .id = 3, .value = 50 },   /* placeholder numeric param (e.g. recoil) */
+    { .id = 4, .value = 0  },   /* FIX ball position: 1=locked, 0=draggable */
+    { .id = 5, .value = 0  },   /* RAD shared radar: 1=on, 0=off */
 };
 
 static s32 __zq_cfg_get(u32 id)
@@ -154,6 +206,21 @@ static void __zq_cfg_set(u32 id, s32 v)
             WRITE_ONCE(__zq_cfg[i].value, v);
             return;
         }
+}
+
+/* FIX switch: is the ball locked at its current position? */
+static int __zq_ball_locked(void)
+{
+    return __zq_cfg_get(4) != 0;
+}
+
+/* Does an fb-space point fall on the ball? (small slop margin) */
+static bool __zq_ball_hit(int x, int y)
+{
+    int dx = x - (int)READ_ONCE(__zq_ball_x);
+    int dy = y - (int)READ_ONCE(__zq_ball_y);
+    int r = (int)__ZQ_BALL_R + 10;
+    return (dx * dx + dy * dy) <= (r * r);
 }
 
 /* ------------------------------------------------------------------ */
@@ -185,6 +252,8 @@ static struct __zq_widget __zq_widgets[] = {
     { __ZQ_W_TOGGLE, 2, { __ZQ_PANEL_X + 70,  __ZQ_PANEL_Y + 44, 60, 36 }, "S2" },
     { __ZQ_W_PLUS,   3, { __ZQ_PANEL_X + 136, __ZQ_PANEL_Y + 44, 50, 36 }, "+"  },
     { __ZQ_W_MINUS,  3, { __ZQ_PANEL_X + 192, __ZQ_PANEL_Y + 44, 50, 36 }, "-"  },
+    { __ZQ_W_TOGGLE, 4, { __ZQ_PANEL_X + 4,   __ZQ_PANEL_Y + 84, 120, 36 }, "FIX" },
+    { __ZQ_W_TOGGLE, 5, { __ZQ_PANEL_X + 248, __ZQ_PANEL_Y + 44, 60, 36 }, "RAD" },
     { __ZQ_W_EXIT,   0, { __ZQ_PANEL_X + 4,   __ZQ_PANEL_Y + 132,292, 36 }, "EXIT" },
 };
 #define __ZQ_WIDGET_N (sizeof(__zq_widgets) / sizeof(__zq_widgets[0]))
@@ -298,6 +367,34 @@ static void __zq_put_pixel(struct iosys_map *map, const struct drm_framebuffer *
         *(u32 *)((u8 *)map->vaddr + off) = word;
 }
 
+/* integer sqrt (no FP: arm64 GKI -mgeneral-regs-only) */
+static u32 __zq_isqrt(u32 v)
+{
+    u32 res = 0, bit = 1u << 30;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= res + bit) { v -= res + bit; res = (res >> 1) + bit; }
+        else res >>= 1;
+        bit >>= 2;
+    }
+    return res;
+}
+
+/* filled circle (floating ball), horizontal spans, no FP */
+static void __zq_circle(struct iosys_map *map, const struct drm_framebuffer *fb,
+                        u32 cx, u32 cy, u32 r, u32 word)
+{
+    s32 dy, span;
+    u32 sx;
+    for (dy = -(s32)r; dy <= (s32)r; dy++) {
+        if ((u32)(dy * dy) > r * r)
+            continue;
+        span = (s32)__zq_isqrt(r * r - (u32)(dy * dy));
+        for (sx = (u32)((s32)cx - span); sx <= cx + span; sx++)
+            __zq_put_pixel(map, fb, sx, (u32)((s32)cy + dy), word);
+    }
+}
+
 static void __zq_box(struct iosys_map *map, const struct drm_framebuffer *fb,
                       u32 x, u32 y, u32 w, u32 h, u32 word, u32 fill)
 {
@@ -406,6 +503,112 @@ static void __zq_num(struct iosys_map *map, const struct drm_framebuffer *fb,
 }
 
 /* ------------------------------------------------------------------ */
+/* shared radar (异地共享雷达) -- cfg id=5.                           */
+/* 圆盘画在屏幕左下角: 中心=本地玩家(箭头), 每个 peer 的敌人在盘上按    */
+/* 相对坐标打点; 红=可见 绿=遮挡(与骨骼一致). 队友用不同亮度区分。     */
+/* 坐标: peer.enemy.dx/dy 是「敌人 - 该peer自己」的世界厘米;            */
+/* 接收端本地玩家 self 从 __na_get_world_snap() 取; 若本端也有 peer 快照  */
+/* 则 peer.self - local_self 把队友整体平移到本端坐标系.               */
+/* 全部整数运算 (arm64 GKI -mgeneral-regs-only, 无浮点).                */
+/* ------------------------------------------------------------------ */
+#define __ZQ_RADAR_R      110     /* 雷达半径 fb 像素 */
+#define __ZQ_RADAR_RANGE  12000   /* 雷达覆盖半径, 世界厘米 (120m) */
+#define __ZQ_RADAR_MARGIN 24
+
+static void __zq_radar_ring(struct iosys_map *map, const struct drm_framebuffer *fb,
+                             u32 cx, u32 cy, u32 r, u32 word)
+{
+    s32 x, y, d;
+    /* 中点圆算法 (整数), 画 4 个象限的圆环像素 */
+    x = (s32)r; y = 0; d = 1 - (s32)r;
+    while (x >= y) {
+        __zq_put_pixel(map, fb, (u32)((s32)cx + x), (u32)((s32)cy + y), word);
+        __zq_put_pixel(map, fb, (u32)((s32)cx + y), (u32)((s32)cy + x), word);
+        __zq_put_pixel(map, fb, (u32)((s32)cx - y), (u32)((s32)cy + x), word);
+        __zq_put_pixel(map, fb, (u32)((s32)cx - x), (u32)((s32)cy + y), word);
+        __zq_put_pixel(map, fb, (u32)((s32)cx - x), (u32)((s32)cy - y), word);
+        __zq_put_pixel(map, fb, (u32)((s32)cx - y), (u32)((s32)cy - x), word);
+        __zq_put_pixel(map, fb, (u32)((s32)cx + y), (u32)((s32)cy - x), word);
+        __zq_put_pixel(map, fb, (u32)((s32)cx + x), (u32)((s32)cy - y), word);
+        y++;
+        if (d < 0) d += 2 * y + 1;
+        else { x--; d += 2 * (y - x) + 1; }
+    }
+}
+
+static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
+                        u32 fourcc)
+{
+    u32 cx, cy, ring, self_dot, enemy_v, enemy_c;
+    struct nova_net_peer peers[NOVA_NET_PEER_MAX];
+    struct nova_world_snap *local;
+    int n, i, j, lsx = 0, lsy = 0;
+
+    cx = __ZQ_RADAR_MARGIN + __ZQ_RADAR_R;
+    cy = fb->height - __ZQ_RADAR_MARGIN - __ZQ_RADAR_R;
+    if (cx + __ZQ_RADAR_R >= fb->width || cy < __ZQ_RADAR_R)
+        return;                        /* fb 太小, 不画 */
+    ring     = __zq_pixel(0xff808080, fourcc);
+    self_dot = __zq_pixel(0xffffffff, fourcc);
+    enemy_v  = __zq_pixel(NOVA_COLOR_VISIBLE, fourcc);  /* 可见红 */
+    enemy_c  = __zq_pixel(NOVA_COLOR_COVER, fourcc);    /* 遮挡绿 */
+
+    /* 背景+外圈+十字准线 */
+    __zq_circle(map, fb, cx, cy, __ZQ_RADAR_R, __zq_pixel(0xff101010, fourcc));
+    __zq_radar_ring(map, fb, cx, cy, __ZQ_RADAR_R, ring);
+    __zq_radar_ring(map, fb, cx, cy, __ZQ_RADAR_R / 2, __zq_pixel(0xff303030, fourcc));
+    __zq_line(map, fb, cx - __ZQ_RADAR_R, cy, cx + __ZQ_RADAR_R, cy, ring, 1);
+    __zq_line(map, fb, cx, cy - __ZQ_RADAR_R, cx, cy + __ZQ_RADAR_R, ring, 1);
+
+    /* 本地玩家: 中心白点 */
+    __zq_circle(map, fb, cx, cy, 3, self_dot);
+
+    /* IPv6 直连链接: 画在雷达上方, 玩家肉眼读出手动发给朋友。
+     * 朋友用浏览器打开 http://[IPv6]:8080/ 直接连到本手机, 零中转/零进程。 */
+    {
+        char url[96];
+        int ulen = 0;
+        if (__nh_get_url)
+            ulen = __nh_get_url(url, sizeof(url));
+        if (ulen > 0) {
+            u32 uc = __zq_pixel(0xff19f0c8, fourcc);
+            __zq_draw_text(map, fb, cx - __ZQ_RADAR_R,
+                           cy - __ZQ_RADAR_R - 10, (const u8 *)url, ulen, uc, 1);
+        }
+    }
+
+    /* 本端 self 世界坐标 (用于把队友平移到本端坐标系) */
+    if (__na_get_world_snap) {
+        local = __na_get_world_snap();
+        if (local) { lsx = READ_ONCE(local->self_x); lsy = READ_ONCE(local->self_y); }
+    }
+
+    if (!__nk_get_peers)
+        return;                        /* net 驱动未编入: 只画空雷达 */
+    n = __nk_get_peers(peers, NOVA_NET_PEER_MAX);
+    if (n <= 0)
+        return;
+    for (i = 0; i < n; i++) {
+        const struct nova_net_peer *p = &peers[i];
+        int ox = p->self_x - lsx, oy = p->self_y - lsy;  /* 队友相对本端偏移 */
+        int ne = (int)READ_ONCE(p->n_enemy);
+        if (ne > NOVA_NET_PEER_ENEMY_MAX) ne = NOVA_NET_PEER_ENEMY_MAX;
+        for (j = 0; j < ne; j++) {
+            /* 敌人在本端坐标系 = peer.self偏移 + 敌人相对peer偏移 */
+            int ex = ox + p->enemies[j].dx;
+            int ey = oy + p->enemies[j].dy;
+            /* 世界厘米 -> 雷达像素: x右为正, y上为正(故屏幕y取负) */
+            s32 px = (s32)cx + ((s64)ex * __ZQ_RADAR_R) / __ZQ_RADAR_RANGE;
+            s32 py = (s32)cy - ((s64)ey * __ZQ_RADAR_R) / __ZQ_RADAR_RANGE;
+            u32 col = (p->enemies[j].color == NOVA_COLOR_COVER) ? enemy_c : enemy_v;
+            if (px < 0 || py < 0 || (u32)px >= fb->width || (u32)py >= fb->height)
+                continue;
+            __zq_circle(map, fb, (u32)px, (u32)py, 3, col);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* core painter -- process context only (may sleep). fb must be held.  */
 /* ------------------------------------------------------------------ */
 static void __zq_paint_fb(struct drm_framebuffer *fb)
@@ -413,13 +616,18 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
     struct iosys_map map[4] = {};
     char text[128];
     u32 text_len, fg, bg, border, on, off, btn;
-    u32 fourcc;
+    u32 fourcc, ball_x, ball_y;
     int ret, nplanes, i;
 
     if (!fb)
         return;
     WRITE_ONCE(__zq_fb_w, fb->width);
     WRITE_ONCE(__zq_fb_h, fb->height);
+    /* first frame: place ball at top-right */
+    if (!READ_ONCE(__zq_ball_x) && !READ_ONCE(__zq_ball_y)) {
+        WRITE_ONCE(__zq_ball_x, fb->width - __ZQ_BALL_MARGIN - __ZQ_BALL_R);
+        WRITE_ONCE(__zq_ball_y, __ZQ_BALL_MARGIN + __ZQ_BALL_R);
+    }
     if (fb->modifier && drm_is_afbc(fb->modifier))
         return;                     /* AFBC is compressed, no linear pixels */
     if (!drm_gem_fb_get_obj(fb, 0))
@@ -458,6 +666,14 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
     off    = __zq_pixel(0xff404040, fourcc);   /* gray  = off */
     btn    = __zq_pixel(0xffc00000, fourcc);   /* red   = exit */
 
+    /* floating ball: ALWAYS painted; tap toggles menu, drag repositions
+     * unless cfg id=4 (FIX) is on. Locked ball is drawn red. */
+    ball_x = READ_ONCE(__zq_ball_x);
+    ball_y = READ_ONCE(__zq_ball_y);
+    __zq_circle(&map[0], fb, ball_x, ball_y, __ZQ_BALL_R,
+                __zq_ball_locked() ? btn : border);
+
+    if (READ_ONCE(__zq_menu_open)) {
     /* panel background + border */
     __zq_box(&map[0], fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
              __ZQ_PANEL_W, __ZQ_PANEL_H, bg, 1);
@@ -488,6 +704,8 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
         __zq_draw_text(&map[0], fb, w->r.x + 6, w->r.y + 10,
                   (const u8 *)w->label, strlen(w->label), tcolor, 2);
     }
+
+    } /* __zq_menu_open */
 
     /* enemy skeletons (ESP) -- gated by config id=1 (S1 toggle).
      * Targets/color come from nova_aim.c. weak symbol: if that driver is
@@ -526,52 +744,69 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
         }
     }
 
+    /* 异地共享雷达 (cfg id=5 RAD toggle). 与 ESP 独立开关. */
+    if (__zq_cfg_get(5))
+        __zq_radar(&map[0], fb, fourcc);
+
 done:
     drm_gem_fb_end_cpu_access(fb, DMA_BIDIRECTIONAL);
     drm_gem_fb_vunmap(fb, map);
 }
 
-static struct drm_framebuffer *__zq_fb_from_state(struct drm_atomic_state *state)
-{
-    struct drm_plane *plane;
-    struct drm_plane_state *pstate;
-    int i;
-
-    for_each_new_plane_in_state(state, plane, pstate, i) {
-        if (pstate && pstate->fb && pstate->visible &&
-            plane->type == DRM_PLANE_TYPE_PRIMARY)
-            return pstate->fb;
-    }
-    return NULL;
-}
-
 /* ------------------------------------------------------------------ */
-/* PRIMARY hook + FALLBACK kretprobe                                   */
+/* HOOK-FREE paint trigger: hrtimer polls the active primary plane.     */
+/*   - no kprobe/kretprobe  (no .text patch, no kprobe_table entry)     */
+/*   - no ftrace ops        (nothing registered in the tracing subsys)  */
+/*   - no source hook       (DRM/msm sources stay untouched)            */
+/* The timer runs in softirq/atomic context: it only grabs an fb ref and
+ * schedules work. vmap/mutex/dma_resv_wait happen in the workqueue.     */
 /* ------------------------------------------------------------------ */
-void __zq_hook(struct drm_atomic_state *state)
-{
-    struct drm_framebuffer *fb;
-
-    if (!READ_ONCE(__zq_en))
-        return;
-    fb = __zq_fb_from_state(state);
-    if (!fb)
-        return;
-    drm_framebuffer_get(fb);
-    __zq_paint_fb(fb);
-    drm_framebuffer_put(fb);
-}
-
 static struct work_struct __zq_work;
-static struct drm_framebuffer *__zq_wfb;
 static unsigned long __zq_busy;
+
+/* Locate the msm DRM device through the public platform-bus API. No hook,
+ * no private symbol: msm_probe() stores the drm_device as driver_data. */
+static int __zq_match_drm(struct device *dev, void *data)
+{
+    const char *n = dev->driver ? dev->driver->name : NULL;
+    (void)data;
+    return n && !strcmp(n, "msm_drm");
+}
+
+static struct drm_framebuffer *__zq_active_fb(void)
+{
+    struct device *d;
+    struct drm_device *drm;
+    struct drm_crtc *crtc;
+    struct drm_framebuffer *fb = NULL;
+
+    d = bus_find_device(&platform_bus_type, NULL, NULL, __zq_match_drm);
+    if (!d)
+        return NULL;
+    /* msm_probe() stores msm_drm_private whose FIRST member is
+     * `struct drm_device *dev`; read it without pulling in msm_drv.h. */
+    drm = *(struct drm_device **)dev_get_drvdata(d);
+    if (drm) {
+        list_for_each_entry(crtc, &drm->mode_config.crtc_list, head) {
+            struct drm_plane *p = crtc->primary;
+            if (crtc->state && crtc->state->active && p && p->state &&
+                p->state->visible && p->state->fb) {
+                fb = p->state->fb;
+                drm_framebuffer_get(fb);
+                break;
+            }
+        }
+    }
+    put_device(d);
+    return fb;
+}
 
 static void __zq_work_fn(struct work_struct *w)
 {
     struct drm_framebuffer *fb;
 
     (void)w;
-    fb = xchg(&__zq_wfb, (struct drm_framebuffer *)NULL);
+    fb = __zq_active_fb();
     if (fb) {
         __zq_paint_fb(fb);
         drm_framebuffer_put(fb);
@@ -579,42 +814,23 @@ static void __zq_work_fn(struct work_struct *w)
     clear_bit(0, &__zq_busy);
 }
 
-static int __zq_kp_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
+/* Jitter the poll period so there is no fixed-cadence signature (pure
+ * integer, no FP: arm64 GKI builds with -mgeneral-regs-only). */
+static u32 __zq_next_delay_ms(void)
 {
-    struct drm_device *dev = (struct drm_device *)regs->regs[0];
-    struct drm_crtc *crtc;
-    struct drm_framebuffer *fb = NULL;
-
-    (void)ri;
-    if (!dev || !READ_ONCE(__zq_en))
-        return 0;
-    if (test_and_set_bit(0, &__zq_busy))
-        return 0;
-
-    list_for_each_entry(crtc, &dev->mode_config.crtc_list, head) {
-        struct drm_plane *p = crtc->primary;
-        if (crtc->state && crtc->state->active && p && p->state &&
-            p->state->visible && p->state->fb) {
-            fb = p->state->fb;
-            break;
-        }
-    }
-    if (fb) {
-        drm_framebuffer_get(fb);
-        __zq_wfb = fb;
-        schedule_work(&__zq_work);
-    } else {
-        clear_bit(0, &__zq_busy);
-    }
-    return 0;
+    u32 j = (u32)jiffies ^ (u32)(jiffies >> 11);
+    return 13 + (j % 7);   /* 13..19ms */
 }
 
-static struct kretprobe __zq_kp = {
-    .kp.symbol_name  = "drm_atomic_helper_commit_planes",
-    .entry_handler   = __zq_kp_entry,
-    .data_size       = 0,
-    .maxactive       = 16,
-};
+static struct hrtimer __zq_poll_timer;
+
+static enum hrtimer_restart __zq_poll_fn(struct hrtimer *t)
+{
+    if (READ_ONCE(__zq_en) && !test_and_set_bit(0, &__zq_busy))
+        schedule_work(&__zq_work);
+    hrtimer_forward_now(t, ms_to_ktime(__zq_next_delay_ms()));
+    return HRTIMER_RESTART;
+}
 
 /* ------------------------------------------------------------------ */
 /* exit logic (shared by EXIT ioctl / long-press / panel exit button)  */
@@ -702,6 +918,20 @@ static int __zq_hit_widget(int x, int y)
     return -1;
 }
 
+/* DOWN edge (at SYN_REPORT with the frame's final coords): did the finger
+ * grab the ball? MOVE frames then drag it unless FIX is on. */
+static void __zq_on_touch_down(void)
+{
+    int x = __zq_tx[__zq_slot], y = __zq_ty[__zq_slot];
+    WRITE_ONCE(__zq_ball_moved, 0);
+    if (!READ_ONCE(__zq_en) || READ_ONCE(__zq_gesture_locked)) {
+        WRITE_ONCE(__zq_ball_drag, 0);
+        return;
+    }
+    __zq_map_touch(&x, &y);
+    WRITE_ONCE(__zq_ball_drag, __zq_ball_hit(x, y) ? 1 : 0);
+}
+
 /* Called on touch-up (BTN_TOUCH=0 or TRACKING_ID<0). Atomic context:
  * only WRITE_ONCE / schedule_work. Returns whether this touch hit a widget. */
 static bool __zq_on_touch_up(void)
@@ -714,16 +944,29 @@ static bool __zq_on_touch_up(void)
     if (!READ_ONCE(__zq_en) || READ_ONCE(__zq_gesture_locked))
         return false;
 
+    /* ball takes priority over widgets */
+    if (READ_ONCE(__zq_ball_drag)) {
+        WRITE_ONCE(__zq_ball_drag, 0);
+        if (!READ_ONCE(__zq_ball_moved))
+            WRITE_ONCE(__zq_menu_open, !READ_ONCE(__zq_menu_open));
+        return true;
+    }
+
     __zq_map_touch(&x, &y);
     idx = __zq_hit_widget(x, y);
     if (idx < 0)
         return false;                       /* not on a widget: pass through */
 
     switch (__zq_widgets[idx].kind) {
-    case __ZQ_W_TOGGLE:
-        __zq_cfg_set(__zq_widgets[idx].cfg_id,
-                     __zq_cfg_get(__zq_widgets[idx].cfg_id) ? 0 : 1);
+    case __ZQ_W_TOGGLE: {
+        int cid = (int)__zq_widgets[idx].cfg_id;
+        int nv = __zq_cfg_get(cid) ? 0 : 1;
+        __zq_cfg_set(cid, nv);
+        /* RAD(id=5): 联动内核 IPv6 直连 HTTP 服务 -> 打开即生成链接并供朋友访问 */
+        if (cid == 5 && __nh_set_enabled)
+            __nh_set_enabled(nv);
         break;
+    }
     case __ZQ_W_PLUS:
         __zq_cfg_set(__zq_widgets[idx].cfg_id,
                      __zq_cfg_get(__zq_widgets[idx].cfg_id) + 1);
@@ -773,6 +1016,8 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
             }
             return false;
         }
+        if (code == ABS_MT_TRACKING_ID && value >= 0)
+            WRITE_ONCE(__zq_frame_down, 1);
         if (code == ABS_MT_TRACKING_ID && value < 0) {
             bool hit = __zq_on_touch_up();
             return (__zq_swallow_en && hit);
@@ -784,6 +1029,7 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
         if (code == BTN_TOUCH) {
             if (value == 1) {
                 set_bit(0, &__zq_touch_active);
+                WRITE_ONCE(__zq_frame_down, 1);
                 return false;
             }
             {   /* value == 0 -> touch up */
@@ -823,9 +1069,21 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
         return false;
     }
 
-    /* EV_SYN: swallow the SYN_REPORT of a widget-hit burst when enabled so
-     * InputReader never forms a MotionEvent for it. Side effects on the
-     * evdev stream are possible -- default off, verify on device. */
+    /* EV_SYN / SYN_REPORT frame boundary: resolve DOWN (grab test) or drag. */
+    if (type == EV_SYN && code == SYN_REPORT) {
+        if (READ_ONCE(__zq_frame_down)) {
+            WRITE_ONCE(__zq_frame_down, 0);
+            __zq_on_touch_down();
+        } else if (READ_ONCE(__zq_ball_drag) && !__zq_ball_locked()) {
+            int x = __zq_tx[__zq_slot], y = __zq_ty[__zq_slot];
+            __zq_map_touch(&x, &y);
+            if (x >= 0 && y >= 0) {
+                WRITE_ONCE(__zq_ball_x, (u32)x);
+                WRITE_ONCE(__zq_ball_y, (u32)y);
+                WRITE_ONCE(__zq_ball_moved, 1);
+            }
+        }
+    }
     return false;
 }
 
@@ -955,7 +1213,7 @@ static const struct file_operations __zq_fops = {
 
 static struct miscdevice __zq_misc = {
     .minor = MISC_DYNAMIC_MINOR,
-    .name  = "nova_draw",
+    .name  = "kdisp0",   /* 代号化，真机调试用；无 nova/draw 语义 */
     .fops  = &__zq_fops,
     .mode  = 0666,
 };
@@ -979,7 +1237,10 @@ static int __init __zq_init(void)
 
     /* warn_unused_result: collect and explicitly discard (zero-log requirement) */
     ret = input_register_handler(&__zq_ih);   (void)ret;
-    ret = register_kretprobe(&__zq_kp);       (void)ret;
+    /* HOOK-FREE paint pump: no kretprobe, no source hook. */
+    hrtimer_init(&__zq_poll_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+    __zq_poll_timer.function = __zq_poll_fn;
+    hrtimer_start(&__zq_poll_timer, ms_to_ktime(13), HRTIMER_MODE_REL);
     return misc_register(&__zq_misc);
 }
 late_initcall(__zq_init);

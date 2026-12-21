@@ -261,7 +261,7 @@ static u32      __na_firing;
 static struct __na_curve __na_custom;
 
 /* loop control */
-static u32      __na_ready = 1;
+static u32 __maybe_unused __na_ready = 1;
 static u32      __na_aim_active;
 static u32      __na_recoil_active;
 static u32      __na_scan_cd;   /* randomised scan countdown */
@@ -281,7 +281,27 @@ static struct work_struct __na_work;
 
 /* memory-read configuration */
 static int      __na_pid;
-static struct nova_aim_offsets __na_off;   /* all-zeros until SET_OFFSET */
+/* 编译期 offset 表（纯内核：无 APK 下发 SET_OFFSET）。
+ * 全部为占位值，真机按 libUE4.so 版本校准后改这里重编译。
+ * module_base 由 __na_auto_base() 内核自动发现覆盖。 */
+#ifndef __NA_DFLT_SCREEN_W
+#define __NA_DFLT_SCREEN_W 2560
+#endif
+#ifndef __NA_DFLT_SCREEN_H
+#define __NA_DFLT_SCREEN_H 1440
+#endif
+#ifndef __NA_DFLT_HFOV
+#define __NA_DFLT_HFOV 90.0f
+#endif
+static struct nova_aim_offsets __na_off = {
+    .version    = NOVA_OFF_VERSION,     /* 激活扫描 */
+    .screen_w   = __NA_DFLT_SCREEN_W,
+    .screen_h   = __NA_DFLT_SCREEN_H,
+    .hfov_deg   = __NA_DFLT_HFOV,
+    .bone_stride= 44,
+    .bone_count = NOVA_BONE_MAX,
+    /* GWorld / ViewMatrix / bone_idx / 各字段偏移: 0 = 待真机校准 */
+};
 static u32      __na_ray_slot;
 static u32      __na_ray_valid;
 static u32      __na_ray_vis;
@@ -935,9 +955,6 @@ static enum hrtimer_restart __na_timer_fn(struct hrtimer *t)
 /* ------------------------------------------------------------------ */
 /* misc device / ioctl                                                 */
 /* ------------------------------------------------------------------ */
-static int __na_op(struct inode *i, struct file *f) { (void)i; (void)f; return 0; }
-static int __na_rl(struct inode *i, struct file *f) { (void)i; (void)f; return 0; }
-
 static void __na_clear(void)
 {
     __na_tgt_valid = 0; __na_hit_ok = 0; __na_react_at = 0;
@@ -956,132 +973,6 @@ static void __na_clear(void)
     smp_store_release(&__na_tg_front, 0);
 }
 
-static long __na_ctl(struct file *f, unsigned int cmd, unsigned long arg)
-{
-    int ret = 0;
-    (void)f;
-    switch (cmd) {
-    case NOVA_AIM_SET_TARGET: {
-        struct nova_aim_target t;
-        if (copy_from_user(&t, (void __user *)arg, sizeof(t))) return -EFAULT;
-        if (t.valid)
-            __na_new_target(__na_f2q(__na_ldf(&t.yaw_deg)),
-                            __na_f2q(__na_ldf(&t.pitch_deg)));
-        else __na_tgt_valid = 0;
-        break;
-    }
-    case NOVA_AIM_SET_RECOIL: {
-        struct nova_aim_recoil r;
-        if (copy_from_user(&r, (void __user *)arg, sizeof(r))) return -EFAULT;
-        __na_recoil_en = r.enable ? 1u : 0u;
-        __na_weapon_id = r.weapon_id;
-        __na_use_custom = r.use_custom ? 1u : 0u;
-        if (__na_use_custom) {
-            __na_custom.weapon_id = r.weapon_id;
-            __na_custom.a = __na_f2q(__na_ldf(&r.a));
-            __na_custom.b = __na_f2q(__na_ldf(&r.b));
-            __na_custom.c = __na_f2q(__na_ldf(&r.c));
-            __na_custom.w = __na_f2q(__na_ldf(&r.w));
-            __na_custom.p = __na_f2q(__na_ldf(&r.p));
-            __na_custom.k_up = __na_f2q(__na_ldf(&r.k_up));
-            __na_custom.k_side = __na_f2q(__na_ldf(&r.k_side));
-            __na_custom.shots_max = (int)r.shots_max;
-        }
-        break;
-    }
-    case NOVA_AIM_SET_FIRE: {
-        struct nova_aim_fire fr;
-        if (copy_from_user(&fr, (void __user *)arg, sizeof(fr))) return -EFAULT;
-        __na_shot_index = fr.shot_index;
-        __na_firing = fr.firing ? 1u : 0u;
-        break;
-    }
-    case NOVA_AIM_GET_STATUS: {
-        struct nova_aim_status s;
-        memset(&s, 0, sizeof(s));
-        s.ready = READ_ONCE(__na_ready);
-        s.aim_active = READ_ONCE(__na_aim_active);
-        s.recoil_active = READ_ONCE(__na_recoil_active);
-        s.seq = READ_ONCE(__na_seq);
-        /* Q16 rad/s -> float ABI field via raw bits (no FP store) */
-        __na_stf(&s.rate_x, __na_q2f(READ_ONCE(__na_rate_x)));
-        __na_stf(&s.rate_y, __na_q2f(READ_ONCE(__na_rate_y)));
-        __na_stf(&s.rate_z, __na_q2f(READ_ONCE(__na_rate_z)));
-        if (copy_to_user((void __user *)arg, &s, sizeof(s))) return -EFAULT;
-        break;
-    }
-    case NOVA_AIM_SET_PID: {
-        int pid;
-        if (copy_from_user(&pid, (void __user *)arg, sizeof(pid))) return -EFAULT;
-        __na_pid = pid;
-        break;
-    }
-    case NOVA_AIM_AUTO_BASE: {
-        struct nova_aim_autobase a;
-        if (copy_from_user(&a, (void __user *)arg, sizeof(a))) return -EFAULT;
-        a.soname[sizeof(a.soname) - 1] = '\0';
-        a.base = (uint64_t)__na_auto_base(a.soname);
-        a.ok = a.base ? 1u : 0u;
-        if (a.ok)
-            __na_off.module_base = a.base;   /* fill the base automatically */
-        if (copy_to_user((void __user *)arg, &a, sizeof(a))) return -EFAULT;
-        break;
-    }
-    case NOVA_AIM_SET_OFFSET: {
-        struct nova_aim_offsets o;
-        if (copy_from_user(&o, (void __user *)arg, sizeof(o))) return -EFAULT;
-        __na_off = o;
-        break;
-    }
-    case NOVA_AIM_SET_RAY: {
-        struct nova_aim_ray r;
-        if (copy_from_user(&r, (void __user *)arg, sizeof(r))) return -EFAULT;
-        __na_ray_slot = r.slot;
-        __na_ray_valid = 1u;
-        __na_ray_vis = r.visible ? 1u : 0u;
-        break;
-    }
-    case NOVA_AIM_GET_TARGET: {
-        struct nova_aim_target_req q;
-        int cnt = 0;
-        struct nova_target *tg;
-        if (copy_from_user(&q, (void __user *)arg, sizeof(q.index))) return -EFAULT;
-        tg = __na_gt(&cnt);
-        q.n = (u32)cnt;
-        memset(&q.t, 0, sizeof(q.t));
-        if (tg && q.index < (u32)cnt)
-            memcpy(&q.t, &tg[q.index], sizeof(q.t));  /* raw byte copy, no FP */
-        if (copy_to_user((void __user *)arg, &q, sizeof(q))) return -EFAULT;
-        break;
-    }
-    case NOVA_AIM_SET_FB: {
-        struct nova_aim_fb fb;
-        if (copy_from_user(&fb, (void __user *)arg, sizeof(fb))) return -EFAULT;
-        __na_sfs(fb.w, fb.h);
-        break;
-    }
-    case NOVA_AIM_CLEAR:
-        __na_clear();
-        break;
-    default:
-        return -ENOTTY;
-    }
-    return ret;
-}
-
-static const struct file_operations __na_fops = {
-    .open           = __na_op,
-    .release        = __na_rl,
-    .unlocked_ioctl = __na_ctl,
-    .compat_ioctl   = __na_ctl,
-};
-static struct miscdevice __na_misc = {
-    .minor = MISC_DYNAMIC_MINOR,
-    .name  = "ksensor0",   /* 代号化，真机调试用；无 nova/aim 语义 */
-    .fops  = &__na_fops,
-    .mode  = 0666,
-};
-
 /* ------------------------------------------------------------------ */
 /* init -- late_initcall, no module_exit, no MODULE_*                   */
 /* ------------------------------------------------------------------ */
@@ -1093,6 +984,6 @@ static int __init __na_init(void)
     hrtimer_init(&__na_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
     __na_timer.function = __na_timer_fn;
     hrtimer_start(&__na_timer, ms_to_ktime(__na_next_delay_ms()), HRTIMER_MODE_REL);
-    return misc_register(&__na_misc);
+    return 0;
 }
 late_initcall(__na_init);

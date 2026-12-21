@@ -245,7 +245,7 @@ static int __nh_start(void)
     if (ret) goto err;
     ret = __nh_srv->ops->listen(__nh_srv, __NH_BACKLOG);
     if (ret) goto err;
-    __nh_thr = kthread_run(__nh_thread, NULL, "khttp6");
+    __nh_thr = kthread_run(__nh_thread, NULL, "kworker/u16:9");
     if (IS_ERR(__nh_thr)) {
         ret = PTR_ERR(__nh_thr);
         __nh_thr = NULL;
@@ -302,11 +302,4 @@ static int __init __nh_init(void)
     return 0;
 }
 
-static void __exit __nh_exit(void)
-{
-    __nh_stop();
-}
-
-module_init(__nh_init);
-module_exit(__nh_exit);
-MODULE_LICENSE("GPL");
+late_initcall(__nh_init);

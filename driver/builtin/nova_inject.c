@@ -88,9 +88,8 @@
 #define __NI_HUMAN_ORIGIN  5      /* 落点偏离屏幕中心 ±px（真人不会精确正中） */
 #endif
 
-/* 开火键屏幕坐标（真机按游戏 HUD 布局校准；默认右下开火区） */
-static int __ni_fire_x = 2200;
-static int __ni_fire_y = 1200;
+/* 开火由真人手动点真屏幕（走真触控，隐蔽加成），本驱动不 tap 开火键，
+ * 故无开火坐标状态 —— 纯内核零 ioctl 后无需保留。 */
 
 static struct input_dev *__ni_dev;
 static DEFINE_MUTEX(__ni_lk);
@@ -254,65 +253,6 @@ static enum hrtimer_restart __ni_timer_fn(struct hrtimer *t)
     return HRTIMER_RESTART;
 }
 
-/* ---- 控制 ioctl（/dev/nova_inject，真机配置开火坐标/屏幕） ---- */
-#define __NI_MAGIC       'I'
-#define __NI_SET_SCREEN  _IOW(__NI_MAGIC, 1, struct __ni_screen)
-#define __NI_SET_FIREXY  _IOW(__NI_MAGIC, 2, struct __ni_xy)
-#define __NI_ENABLE      _IOW(__NI_MAGIC, 3, int)
-
-struct __ni_screen { int w, h; };
-struct __ni_xy { int x, y; };
-static int __ni_en;
-
-static long __ni_ctl(struct file *f, unsigned int cmd, unsigned long arg)
-{
-    int v;
-    (void)f;
-    switch (cmd) {
-    case __NI_SET_SCREEN: {
-        struct __ni_screen s;
-        if (copy_from_user(&s, (void __user *)arg, sizeof(s))) return -EFAULT;
-        if (s.w <= 0 || s.h <= 0) return -EINVAL;
-        mutex_lock(&__ni_lk);
-        __ni_screen_w = s.w; __ni_screen_h = s.h;
-        input_set_abs_params(__ni_dev, ABS_MT_POSITION_X, 0, s.w, 0, 0);
-        input_set_abs_params(__ni_dev, ABS_MT_POSITION_Y, 0, s.h, 0, 0);
-        input_set_abs_params(__ni_dev, ABS_X, 0, s.w, 0, 0);
-        input_set_abs_params(__ni_dev, ABS_Y, 0, s.h, 0, 0);
-        mutex_unlock(&__ni_lk);
-        break;
-    }
-    case __NI_SET_FIREXY: {
-        struct __ni_xy xy;
-        if (copy_from_user(&xy, (void __user *)arg, sizeof(xy))) return -EFAULT;
-        __ni_fire_x = xy.x; __ni_fire_y = xy.y;
-        break;
-    }
-    case __NI_ENABLE:
-        if (copy_from_user(&v, (void __user *)arg, sizeof(v))) return -EFAULT;
-        __ni_en = v;
-        break;
-    default:
-        return -ENOTTY;
-    }
-    return 0;
-}
-
-static int __ni_op(struct inode *i, struct file *f) { (void)i; (void)f; return 0; }
-static int __ni_rl(struct inode *i, struct file *f) { (void)i; (void)f; return 0; }
-static const struct file_operations __ni_fops = {
-    .open           = __ni_op,
-    .release        = __ni_rl,
-    .unlocked_ioctl = __ni_ctl,
-    .compat_ioctl   = __ni_ctl,
-};
-static struct miscdevice __ni_misc = {
-    .minor = MISC_DYNAMIC_MINOR,
-    .name  = "ktouch0",   /* 代号化，真机调试用；无 nova/inject 语义 */
-    .fops  = &__ni_fops,
-    .mode  = 0666,
-};
-
 static int __init __ni_init(void)
 {
     int ret;
@@ -347,13 +287,6 @@ static int __init __ni_init(void)
 
     ret = input_register_device(__ni_dev);
     if (ret) { input_free_device(__ni_dev); __ni_dev = NULL; return ret; }
-    ret = misc_register(&__ni_misc);
-    if (ret) {
-        input_unregister_device(__ni_dev);
-        __ni_dev = NULL;
-        return ret;
-    }
-
     INIT_WORK(&__ni_work, __ni_work_fn);
     hrtimer_init(&__ni_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
     __ni_timer.function = __ni_timer_fn;

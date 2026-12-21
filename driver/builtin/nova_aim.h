@@ -131,6 +131,13 @@ struct nova_aim_target_req {
     struct nova_target t;
 }; /* 8 + 144 = 152B */
 
+/* auto-detect a mapped .so load base (nr=11). in: soname, out: base/ok. */
+struct nova_aim_autobase {
+    char     soname[32];   /* in: e.g. "libUE4.so" */
+    uint64_t base;         /* out: ELF load base */
+    uint32_t ok;           /* out: 1 = found */
+}; /* 48B, _IOWR = 0xC030410B */
+
 #define NOVA_AIM_SET_TARGET  _IOW(NOVA_AIM_MAGIC, 1, struct nova_aim_target)
 #define NOVA_AIM_SET_RECOIL  _IOW(NOVA_AIM_MAGIC, 2, struct nova_aim_recoil)
 #define NOVA_AIM_SET_FIRE    _IOW(NOVA_AIM_MAGIC, 3, struct nova_aim_fire)
@@ -141,5 +148,6 @@ struct nova_aim_target_req {
 #define NOVA_AIM_SET_RAY     _IOW(NOVA_AIM_MAGIC, 8, struct nova_aim_ray)
 #define NOVA_AIM_GET_TARGET  _IOR(NOVA_AIM_MAGIC, 9, struct nova_aim_target_req)
 #define NOVA_AIM_SET_FB      _IOW(NOVA_AIM_MAGIC, 10, struct nova_aim_fb)
+#define NOVA_AIM_AUTO_BASE   _IOWR(NOVA_AIM_MAGIC, 11, struct nova_aim_autobase)
 
 #endif /* NOVA_AIM_H */

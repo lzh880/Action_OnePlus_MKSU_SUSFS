@@ -157,7 +157,7 @@ static const struct file_operations __nv_fops = {
 
 static struct miscdevice __nv_misc = {
     .minor = MISC_DYNAMIC_MINOR,
-    .name  = "input_bridge",   /* -> /dev/input_bridge, matches APK */
+    .name  = "kbridge0",   /* -> /dev/kbridge0 (代号化，真机调试用；无 nova/bridge 语义) */
     .fops  = &__nv_fops,
     .mode  = 0666,
 };

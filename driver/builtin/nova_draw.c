@@ -851,7 +851,9 @@ static void __zq_exit_work_fn(struct work_struct *w)
     __zq_do_exit();
 }
 
-static void __maybe_unused __zq_rearm(void)
+/* 音量上键唤出：清掉退出锁 + 打开 HUD。filter 原子上下文调用，
+ * 只用 clear_bit/WRITE_ONCE 这类原子原语，不取 mutex。 */
+static void __zq_rearm(void)
 {
     clear_bit(0, &__zq_exited);
     WRITE_ONCE(__zq_gesture_locked, 0);
@@ -1038,12 +1040,13 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
             }
         }
 
-        if (READ_ONCE(__zq_gesture_locked))
-            return false;
-
+        /* 音量键对：独立于 gesture_locked 门禁，彻底退出后仍能按上键唤回。
+         * 上键=唤出 HUD（rearm 清退出锁+开绘制），下键短按=隐藏功能菜单
+         * （只收菜单面板，悬浮球保留），下键长按=彻底退出。系统音量照常透传。 */
         if (code == KEY_VOLUMEUP) {
             if (value == 1)
-                WRITE_ONCE(__zq_en, 1);
+                __zq_rearm();                       /* 唤出: 清退出锁 + 开绘制 */
+            return false;
         } else if (code == KEY_VOLUMEDOWN) {
             if (value == 1) {
                 if (!test_and_set_bit(0, &__zq_vdn_held)) {
@@ -1059,13 +1062,17 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
                     if (READ_ONCE(__zq_vdn_timeout) ||
                         time_after_eq(jiffies,
                                       __zq_vdn_j + msecs_to_jiffies(__ZQ_LONG_PRESS_MS)))
-                        schedule_work(&__zq_exit_work);
+                        schedule_work(&__zq_exit_work);       /* 长按=彻底退出 */
                     else
-                        WRITE_ONCE(__zq_en, 0);
+                        WRITE_ONCE(__zq_menu_open, 0);        /* 短按=隐藏功能菜单, 球保留 */
                 }
             }
+            return false;
         }
-        /* return false: volume keys always pass through */
+
+        if (READ_ONCE(__zq_gesture_locked))
+            return false;
+        /* return false: other keys always pass through */
         return false;
     }
 

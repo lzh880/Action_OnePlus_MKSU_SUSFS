@@ -353,6 +353,14 @@ u32 __na_gf(void)
 {
     return READ_ONCE(__na_firing);
 }
+/* 游戏是否处于已连接状态 (由 __na_tick 的生命周期检测维护):
+ * 游戏运行中返回非0, 游戏退出后 __na_pid 被清零返回0.
+ * 供 nova_draw 做 HUD 自动连接/退出联动. 代号化导出, 无 cheat 语义。 */
+int __na_game_alive(void)
+{
+    return READ_ONCE(__na_pid) > 0;
+}
+static void __na_clear(void);   /* fwd decl: 定义在下方, lifecycle reset 用 */
 /* explicit prototype: v6.12 five-arg form, drift -> build failure */
 extern int access_process_vm(struct task_struct *tsk, unsigned long addr,
                              void *buf, int len, unsigned int gup_flags);
@@ -899,6 +907,24 @@ static void __na_tick(void)
 {
     const struct __na_curve *c;
     s32 ay = 0, ap = 0, ry = 0, rp = 0;
+
+    /* game lifecycle: 已绑定的游戏进程若退出，清 pid/base 让下一帧
+     * autodiscover 能重新发现新开的游戏 (关游戏自动退出/开游戏自动连接). */
+    if (READ_ONCE(__na_pid)) {
+        struct pid *p;
+        struct task_struct *t;
+        int alive;
+        rcu_read_lock();
+        p = find_vpid(READ_ONCE(__na_pid));
+        t = p ? pid_task(p, PIDTYPE_PID) : NULL;
+        alive = (t != NULL);
+        rcu_read_unlock();
+        if (!alive) {
+            WRITE_ONCE(__na_pid, 0);
+            WRITE_ONCE(__na_off.module_base, 0);
+            __na_clear();
+        }
+    }
 
     /* zero-APK auto discovery: keep trying until pid + base are bound. */
     if (!READ_ONCE(__na_pid) || !READ_ONCE(__na_off.module_base)) {

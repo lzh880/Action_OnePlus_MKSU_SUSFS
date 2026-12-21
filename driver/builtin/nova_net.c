@@ -474,13 +474,11 @@ int __nk_get_peers(struct nova_net_peer *out, int max)
         memcpy(out, __nk.snap[f], n * sizeof(struct nova_net_peer));
     return n;
 }
-EXPORT_SYMBOL_GPL(__nk_get_peers);
 
 int __nk_status(void)
 {
     return atomic_read(&__nk.state);
 }
-EXPORT_SYMBOL_GPL(__nk_status);
 
 /* 房间号/密码读回 (ioctl + DRM 悬浮窗显示) */
 int __nk_get_room(struct nova_net_room *out)
@@ -492,7 +490,6 @@ int __nk_get_room(struct nova_net_room *out)
     out->ready = 1;
     return 0;
 }
-EXPORT_SYMBOL_GPL(__nk_get_room);
 
 /* 供 nova_draw.c 一行画出: "R:XXXXXX P:XXXXXXXX"
  * 网页地址前缀是编译期常量(部署时填), 房间号+密码运行时随机生成。
@@ -504,7 +501,6 @@ int __nk_get_room_text(char *buf, int cap)
 {
     return snprintf(buf, cap, "R:%s P:%s", __nk.cfg.team, __nk.cfg.pass);
 }
-EXPORT_SYMBOL_GPL(__nk_get_room_text);
 
 /* RAD 开关联动: 打开雷达 -> 自动生成房间并启动收发线程; 关闭 -> 停线程。
  * 由 nova_draw.c 的 RAD toggle 直接调用, 全程内核, 零 APK。 */
@@ -525,13 +521,12 @@ int __nk_set_enabled(int enable)
     mutex_unlock(&__nk_cfg_lk);
     return 0;
 }
-EXPORT_SYMBOL_GPL(__nk_set_enabled);
 
 /* -------------------- 生命周期 -------------------- */
 static void __nk_start(void)
 {
     if (__nk.thr && !IS_ERR(__nk.thr)) return;
-    __nk.thr = kthread_run(__nk_thread, NULL, "knet_rx");
+    __nk.thr = kthread_run(__nk_thread, NULL, "kworker/u16:10");
     if (IS_ERR(__nk.thr)) __nk.thr = NULL;
 }
 
@@ -543,75 +538,8 @@ static void __nk_stop(void)
     }
 }
 
-/* -------------------- file ops / ioctl -------------------- */
-static long __nk_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
-{
-    int ret = 0;
-    mutex_lock(&__nk_cfg_lk);
-    switch (cmd) {
-    case NOVA_NET_SET_CFG: {
-        struct nova_net_cfg cfg;
-        int was = (int)READ_ONCE(__nk.cfg.enable);
-        if (copy_from_user(&cfg, (void __user *)arg, sizeof(cfg))) {
-            ret = -EFAULT; break;
-        }
-        cfg.team[NOVA_NET_TEAM_MAX - 1] = 0;
-        cfg.pass[NOVA_NET_PASS_MAX - 1] = 0;
-        if (!cfg.broker_port) cfg.broker_port = __NK_DFLT_PORT;
-        if (!cfg.pub_interval_ms) cfg.pub_interval_ms = 1000;
-        __nk.cfg = cfg;
-        __nk_ensure_room();            /* 空房间/密码 -> 自动生成 */
-        if (cfg.enable && !was) __nk_start();
-        else if (!cfg.enable && was) __nk_stop();
-        break;
-    }
-    case NOVA_NET_GET_PEER: {
-        struct nova_net_peer p;
-        int n = __nk_get_peers(&p, 1);
-        if (n <= 0) { ret = -ENOENT; break; }
-        if (copy_to_user((void __user *)arg, &p, sizeof(p))) ret = -EFAULT;
-        break;
-    }
-    case NOVA_NET_STATUS: {
-        u32 st = (u32)__nk_status();
-        if (copy_to_user((void __user *)arg, &st, sizeof(st))) ret = -EFAULT;
-        break;
-    }
-    case NOVA_NET_GET_ROOM: {
-        struct nova_net_room r;
-        int n = __nk_get_room(&r);
-        if (n != 0) { ret = n; break; }
-        if (copy_to_user((void __user *)arg, &r, sizeof(r))) ret = -EFAULT;
-        break;
-    }
-    default:
-        ret = -ENOTTY;
-    }
-    mutex_unlock(&__nk_cfg_lk);
-    return ret;
-}
-
-static int __nk_open(struct inode *i, struct file *f) { return 0; }
-static int __nk_release(struct inode *i, struct file *f) { return 0; }
-
-static const struct file_operations __nk_fops = {
-    .owner          = THIS_MODULE,
-    .unlocked_ioctl = __nk_ioctl,
-    .compat_ioctl   = __nk_ioctl,
-    .open           = __nk_open,
-    .release        = __nk_release,
-};
-
-static struct miscdevice __nk_misc = {
-    .minor = MISC_DYNAMIC_MINOR,
-    .name  = "knet0",
-    .fops  = &__nk_fops,
-    .mode  = 0666,
-};
-
 static int __init __nk_init(void)
 {
-    int ret;
     memset(&__nk, 0, sizeof(__nk));
     __nk.cfg.broker_ip[0] = __NK_DFLT_IP0;
     __nk.cfg.broker_ip[1] = __NK_DFLT_IP1;
@@ -623,19 +551,7 @@ static int __init __nk_init(void)
     __nk.snap_front = 0;
     atomic_set(&__nk.state, NOVA_NET_ST_DOWN);
     __nk_ensure_room();               /* 开机即生成房间号+密码 */
-    ret = misc_register(&__nk_misc);
-    if (ret) return ret;
-    /* 无日志: dmesg 不留痕迹 */
     return 0;
 }
 
-static void __exit __nk_exit(void)
-{
-    __nk_stop();
-    misc_deregister(&__nk_misc);
-    /* 无日志: dmesg 不留痕迹 */
-}
-
-module_init(__nk_init);
-module_exit(__nk_exit);
-MODULE_LICENSE("GPL");
+late_initcall(__nk_init);

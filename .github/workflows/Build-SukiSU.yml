@@ -388,6 +388,10 @@ jobs:
           echo "CONFIG_KSU=y" >> "$CONFIG_FILE"
           echo "CONFIG_KPM=y" >> "$CONFIG_FILE"
 
+          # ★ 反检测: 关闭全量内核符号表。built-in 驱动全局均 static+代号(__na_*/__zq_*/__ni_*/__nv_*),
+          # 关掉 KALLSYMS_ALL 后这些符号不进 /proc/kallsyms, 反作弊扫符号表一无所获。
+          echo "CONFIG_KALLSYMS_ALL=n" >> "$CONFIG_FILE"
+
           # SUSFS config: 全部跳过。本方案 root 由 init_boot 提供, SUSFS 非必需;
           # 且 50_add patch 已跳过, 打开这些符号会引用不存在的内核侧 SUSFS 代码导致编译失败。
 
@@ -543,40 +547,6 @@ jobs:
           done
           echo "=== total injected drivers: $found ==="
           [ "$found" -ge 1 ] || { echo "no nova driver found"; exit 1; }
-
-          # ★ nova_draw 主路径源码 hook: msm_atomic_commit_tail() 里
-          # drm_atomic_helper_commit_planes(...) 之后插 __zq_hook(state)。
-          # 若找不到锚点则留空 —— 驱动自带 kretprobe fallback, 不阻断编译。
-          if [ -d drivers/gpu/drm/msm ]; then
-            MSM_ATOMIC="drivers/gpu/drm/msm/msm_atomic.c"
-            if [ -f "$MSM_ATOMIC" ] && ! grep -q '__zq_hook' "$MSM_ATOMIC"; then
-              echo "patch msm_atomic.c source hook"
-              python3 - <<'PYEOF' || echo "[WARN] msm_atomic hook 未插入, 使用 kretprobe fallback"
-          import re
-          p = "drivers/gpu/drm/msm/msm_atomic.c"
-          s = open(p, encoding="utf-8", errors="replace").read()
-          # Locate msm_atomic_commit_tail() specifically, then insert after the
-          # first drm_atomic_helper_commit_planes() call inside its body.
-          # Guard: function must have a 'state' parameter in scope.
-          m = re.search(r'(msm_atomic_commit_tail\s*\([^)]*\)\s*\{)(.*?)(\n\})', s, re.S)
-          if m and "state" in m.group(1):
-              body = m.group(2)
-              mc = re.search(r'(\n\s*drm_atomic_helper_commit_planes\s*\([^;]*\);)', body)
-              if mc:
-                  ins = mc.group(1) + "\n\n\t{\n\t\textern void __zq_hook(struct drm_atomic_state *state);\n\t\t__zq_hook(state);\n\t}"
-                  body = body[:mc.start()] + ins + body[mc.end():]
-                  s = s[:m.start(2)] + body + s[m.end(2):]
-                  open(p, "w", encoding="utf-8").write(s)
-                  print("[OK] __zq_hook inserted in msm_atomic_commit_tail")
-              else:
-                  print("[WARN] commit_planes anchor not found; use kretprobe fallback")
-          else:
-              print("[WARN] msm_atomic_commit_tail/state not found; use kretprobe fallback")
-          PYEOF
-            else
-              echo "[INFO] msm_atomic.c hook skipped (already present or file missing)"
-            fi
-          fi
 
           echo "--- drivers/Makefile tail ---"
           tail -n 8 drivers/Makefile

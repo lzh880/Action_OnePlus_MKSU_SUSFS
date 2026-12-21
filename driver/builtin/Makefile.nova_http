@@ -1,0 +1,2 @@
+# nova_http - IPv6 直连观众端, built-in only. Never emit a .ko.
+obj-y += nova_http.o

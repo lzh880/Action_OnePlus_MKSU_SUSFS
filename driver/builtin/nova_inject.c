@@ -56,19 +56,20 @@
  * 物理事实, 只能靠指纹对齐把检测面降到最低(彻底消除需 hook 真实触控设备, 违反
  * 爸爸的零 hook 红线, 不做)。 */
 #ifndef __NI_TOUCH_NAME
-#define __NI_TOUCH_NAME   "ft5x06"    /* 伪装真实触控 IC 名 */
+/* 真机实测 2026-12-23 (getevent -il /dev/input/event5): 真实触控节点名 touchpanel */
+#define __NI_TOUCH_NAME   "touchpanel"
 #endif
 #ifndef __NI_VENDOR
-#define __NI_VENDOR       0x04f3      /* ELAN */
+#define __NI_VENDOR       0x0000      /* 对齐真机 bus=0 vendor=0 */
 #endif
 #ifndef __NI_PRODUCT
-#define __NI_PRODUCT      0x0001
+#define __NI_PRODUCT      0x0000      /* 对齐真机 product=0 */
 #endif
 #ifndef __NI_VERSION
-#define __NI_VERSION      0x0100
+#define __NI_VERSION      0x0000      /* 对齐真机 version=0 */
 #endif
 #ifndef __NI_PHYS
-#define __NI_PHYS         "touchscreen/input0"
+#define __NI_PHYS         ""
 #endif
 
 /* ---- 模拟人手（humanized touch）参数 ----
@@ -94,8 +95,9 @@
 static struct input_dev *__ni_dev;
 static DEFINE_MUTEX(__ni_lk);
 static int __ni_tracking = 1;
-static int __ni_screen_w = 2560;
-static int __ni_screen_h = 1440;
+/* 真机实测 2026-12-23 (一加 Ace6T / PLR110): 1272x2800 竖屏 */
+static int __ni_screen_w = 1272;
+static int __ni_screen_h = 2800;
 
 /* nova_aim.c 提供的角速度快照（Q16 rad/s）与开火状态 */
 extern void __na_gr(s32 *x, s32 *y, s32 *z);
@@ -157,18 +159,15 @@ static int __ni_ease(u32 t_q16)
 }
 
 /* 真人手指拖动: 拆多步 + 缓入缓出 + 微抖 + 压力钟形渐入渐出 + 随机步间隔。
- * 全部整数，运行于 workqueue 进程上下文（可安全 usleep_range）。 */
-static void __ni_human_drag(int dx, int dy)
+ * 全部整数，运行于 workqueue 进程上下文（可安全 usleep_range）。
+ * 泛化起终点: FPS 转视角由 __ni_tick 传屏幕中心±抖动 + dx/dy;
+ * MOBA 技能落点吸附由 __ni_moba_press/release 走同一套 input_report_abs。 */
+static void __ni_human_drag_to(int sx, int sy, int ex, int ey)
 {
     int steps = __NI_HUMAN_STEPS;
-    int sx, sy, ex, ey, step, ori;
+    int dx = ex - sx, dy = ey - sy;
+    int step, ori;
     int major, minor;
-
-    /* 落点偏离正中几像素（真人不会精确按屏幕中心） */
-    sx = __ni_screen_w / 2 + __ni_rand(-__NI_HUMAN_ORIGIN, __NI_HUMAN_ORIGIN);
-    sy = __ni_screen_h / 2 + __ni_rand(-__NI_HUMAN_ORIGIN, __NI_HUMAN_ORIGIN);
-    ex = sx + dx;
-    ey = sy + dy;
 
     /* 触点形状：扁椭圆 + 朝向（一按一变，真人手指落点角度不同） */
     major = __ni_rand(7, 13);
@@ -219,7 +218,7 @@ static int __ni_rate_to_px(s32 rate_q)
 static void __ni_tick(void)
 {
     s32 rx = 0, ry = 0, rz = 0;
-    int dx, dy;
+    int dx, dy, sx, sy;
 
     if (!__ni_dev)
         return;
@@ -230,19 +229,184 @@ static void __ni_tick(void)
     if (!dx && !dy)
         return;
 
+    sx = __ni_screen_w / 2 + __ni_rand(-__NI_HUMAN_ORIGIN, __NI_HUMAN_ORIGIN);
+    sy = __ni_screen_h / 2 + __ni_rand(-__NI_HUMAN_ORIGIN, __NI_HUMAN_ORIGIN);
     mutex_lock(&__ni_lk);
-    __ni_human_drag(dx, dy);
+    __ni_human_drag_to(sx, sy, sx + dx, sy + dy);
     mutex_unlock(&__ni_lk);
 }
 
-/* hrtimer -> workqueue（进程上下文，input_report 可安全调用） */
+/* ---- MOBA 技能按住吸附→松手释放 (王者荣耀, 爸爸 2026-12-22 定义) ----
+ * 语义 (爸爸 2026-12-22 定义, 零延迟实时吸附):
+ *   按下技能 → filter 内直接 input_report 按下 + 立刻把触点移到预判敌人坐标
+ *              (不经过 workqueue, 零调度延迟);
+ *   按住期间 → 60Hz hrtimer tick 实时读 __na_moba_track() 预判落点, 每帧
+ *              __ni_move 跟随敌人 (敌人走位/闪现即刻跟上);
+ *   松开技能 → filter 内直接 __ni_up, 游戏在当前预判点释放技能.
+ *
+ * input_report_abs 在 atomic/filter 上下文安全, 全程无 sleep; 原始真手指
+ * 触摸被 filter 吞掉, 游戏只看到一串连续真人特征触摸. 零游戏内存写入/零hook/
+ * 零注入用户进程. */
+extern int __na_moba_track(int *x, int *y);
+extern int __na_moba_select_slot(int slot);
+extern void __na_moba_unlock(void);
+
+/* 独立 MOBA 跟随时钟 165Hz (6060us), 仅在按住技能期间运行;
+ * FPS 60Hz 主时钟 / nova_aim.c 内存读随机化均不变. */
+#define __NI_MOBA_HZ        165
+#define __NI_MOBA_PERIOD_US (1000000 / __NI_MOBA_HZ)
+static struct work_struct __ni_moba_work;
+static struct hrtimer __ni_moba_timer;
+
+static DEFINE_SPINLOCK(__ni_moba_lk);
+static int __ni_moba_tx, __ni_moba_ty;      /* 当前虚拟触点坐标 */
+static int __ni_moba_major, __ni_moba_minor, __ni_moba_ori;
+static int __ni_moba_down;                  /* 1 = 虚拟触点处于按下态 */
+
+/* 按下: 在技能键 (sx,sy) 按下并零延迟跳到预判落点 (ex,ey) */
+void __ni_moba_press(int sx, int sy, int ex, int ey)
+{
+    unsigned long fl;
+    spin_lock_irqsave(&__ni_moba_lk, fl);
+    if (__ni_moba_down) { spin_unlock_irqrestore(&__ni_moba_lk, fl); return; }
+    __ni_moba_major = __ni_rand(7, 13);
+    __ni_moba_minor = __ni_moba_major * 3 / 5;
+    __ni_moba_ori   = __ni_rand(-90, 90);
+    __ni_moba_tx = sx; __ni_moba_ty = sy;
+    __ni_moba_down = 1;
+    /* 按下即启 165Hz 跟随时钟 (hrtimer_start 在 atomic/filter 上下文安全) */
+    if (__ni_moba_timer.function)
+        hrtimer_start(&__ni_moba_timer, us_to_ktime(__NI_MOBA_PERIOD_US),
+                      HRTIMER_MODE_REL);
+    __ni_down(sx, sy, __ni_rand(30, 45),
+              __ni_moba_major, __ni_moba_minor, __ni_moba_ori);
+    /* 立刻移动到敌人坐标 (无延迟, 零 sleep) */
+    __ni_move(ex, ey, __ni_rand(45, 65),
+              __ni_moba_major, __ni_moba_minor, __ni_moba_ori);
+    __ni_moba_tx = ex; __ni_moba_ty = ey;
+    spin_unlock_irqrestore(&__ni_moba_lk, fl);
+}
+/* 松手: 抬起虚拟触点, 游戏在当前预判点释放技能 */
+void __ni_moba_release(void)
+{
+    unsigned long fl;
+    int was_down;
+    spin_lock_irqsave(&__ni_moba_lk, fl);
+    was_down = __ni_moba_down;
+    if (was_down) {
+        __ni_up(__ni_moba_tx, __ni_moba_ty);
+        __ni_moba_down = 0;
+    }
+    spin_unlock_irqrestore(&__ni_moba_lk, fl);
+    /* hrtimer_cancel 可能在回调并发时等待 → 必须在 spinlock 外调用 */
+    if (was_down)
+        hrtimer_cancel(&__ni_moba_timer);   /* 抬手即停 165Hz 时钟, 零空转 */
+    __na_moba_unlock();
+}
+/* 头像环滑选: 手指滑到某颗敌方英雄头像 → 立刻精准锁定该槽位并把虚拟触点
+ * 零延迟移到该敌人的预判坐标 (按住态, 松手由 __ni_moba_release 释放). */
+void __ni_moba_select(int slot, int vx, int vy)
+{
+    unsigned long fl;
+    int tx, ty;
+
+    if (!__na_moba_select_slot || !__na_moba_select_slot(slot))
+        return;
+    if (!__na_moba_track(&tx, &ty)) {
+        tx = vx; ty = vy;
+    }
+    spin_lock_irqsave(&__ni_moba_lk, fl);
+    if (__ni_moba_down) {
+        __ni_move(tx, ty, __ni_rand(42, 68),
+                  __ni_moba_major, __ni_moba_minor, __ni_moba_ori);
+        __ni_moba_tx = tx; __ni_moba_ty = ty;
+    }
+    spin_unlock_irqrestore(&__ni_moba_lk, fl);
+}
+/* 60Hz 实时跟随: 按住期间敌人走位/预判更新即刻同步到虚拟触点 */
+static void __ni_moba_tick(void)
+{
+    int tx, ty;
+    unsigned long fl;
+
+    if (!READ_ONCE(__ni_moba_down) || !__na_moba_track)
+        return;
+    if (!__na_moba_track(&tx, &ty))
+        return;
+    spin_lock_irqsave(&__ni_moba_lk, fl);
+    if (__ni_moba_down && (__ni_moba_tx != tx || __ni_moba_ty != ty)) {
+        /* 每帧小步跟随, 带 ±1px 真人手抖 + 压力微变 */
+        int nx = __ni_moba_tx + (tx - __ni_moba_tx) / 2
+                 + __ni_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
+        int ny = __ni_moba_ty + (ty - __ni_moba_ty) / 2
+                 + __ni_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
+        __ni_move(nx, ny, __ni_rand(42, 68),
+                  __ni_moba_major, __ni_moba_minor, __ni_moba_ori);
+        __ni_moba_tx = nx; __ni_moba_ty = ny;
+    }
+    spin_unlock_irqrestore(&__ni_moba_lk, fl);
+}
+
+/* MOBA 165Hz 跟随回调 (workqueue 进程上下文, input_report 安全) */
+static void __ni_moba_work_fn(struct work_struct *w)
+{
+    (void)w;
+    __ni_moba_tick();   /* MOBA 按住态 165Hz 实时跟随预判落点 */
+}
+static enum hrtimer_restart __ni_moba_timer_fn(struct hrtimer *t)
+{
+    schedule_work(&__ni_moba_work);
+    hrtimer_forward_now(t, us_to_ktime(__NI_MOBA_PERIOD_US));
+    return HRTIMER_RESTART;
+}
+
+/* ---- 喷子开火自动闪镜: 虚拟触摸短点开镜键 ----
+ * 由 nova_draw.c 的真手指开火触摸触发 (已按 __na_is_shotgun() 识别喷子),
+ * 入参是用户自定义校准的 fb 坐标 (x,y) 与按住时长 hold_ms (20..200).
+ * filter 上下文不可 sleep, 故只登记参数并 schedule_work; 工作队列内完成
+ * 按下 -> msleep(hold) -> 抬起, 全程复用 __ni_dev 与 __ni_lk, 不增加设备节点. */
+static struct work_struct __ni_qs_work;
+static int __ni_qs_x, __ni_qs_y, __ni_qs_hold;
+
+void __ni_qscope_tap(int x, int y, int hold_ms)
+{
+    if (x < 0 || y < 0 || !__ni_dev)
+        return;
+    if (hold_ms < 20) hold_ms = 20;
+    if (hold_ms > 200) hold_ms = 200;
+    WRITE_ONCE(__ni_qs_x, x);
+    WRITE_ONCE(__ni_qs_y, y);
+    WRITE_ONCE(__ni_qs_hold, hold_ms);
+    schedule_work(&__ni_qs_work);
+}
+
+static void __ni_qs_work_fn(struct work_struct *w)
+{
+    int x = READ_ONCE(__ni_qs_x), y = READ_ONCE(__ni_qs_y);
+    int hold = READ_ONCE(__ni_qs_hold);
+    int major, minor, ori;
+
+    (void)w;
+    if (!__ni_dev || x < 0 || y < 0)
+        return;
+    major = __ni_rand(7, 13);
+    minor = major * 3 / 5;
+    ori   = __ni_rand(-90, 90);
+    mutex_lock(&__ni_lk);
+    __ni_down(x, y, __ni_rand(30, 45), major, minor, ori);
+    msleep(hold);
+    __ni_up(x, y);
+    mutex_unlock(&__ni_lk);
+}
+
+/* FPS 主时钟 60Hz -> workqueue（进程上下文，input_report 可安全调用） */
 static struct work_struct __ni_work;
 static struct hrtimer __ni_timer;
 
 static void __ni_work_fn(struct work_struct *w)
 {
     (void)w;
-    __ni_tick();
+    __ni_tick();        /* FPS 转视角 (60Hz) */
 }
 
 static enum hrtimer_restart __ni_timer_fn(struct hrtimer *t)
@@ -287,10 +451,14 @@ static int __init __ni_init(void)
 
     ret = input_register_device(__ni_dev);
     if (ret) { input_free_device(__ni_dev); __ni_dev = NULL; return ret; }
+    INIT_WORK(&__ni_qs_work, __ni_qs_work_fn);
     INIT_WORK(&__ni_work, __ni_work_fn);
     hrtimer_init(&__ni_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
     __ni_timer.function = __ni_timer_fn;
     hrtimer_start(&__ni_timer, ms_to_ktime(1000 / 60), HRTIMER_MODE_REL);
+    INIT_WORK(&__ni_moba_work, __ni_moba_work_fn);
+    hrtimer_init(&__ni_moba_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+    __ni_moba_timer.function = __ni_moba_timer_fn;   /* 按需启停, 空闲不跑 */
     return 0;
 }
 late_initcall(__ni_init);

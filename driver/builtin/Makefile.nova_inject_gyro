@@ -1,0 +1,2 @@
+# nova_inject_gyro - built-in only. Never emit a .ko.
+obj-y += nova_inject_gyro.o

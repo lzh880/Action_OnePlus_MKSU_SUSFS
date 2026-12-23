@@ -48,7 +48,27 @@ struct nova_target {
     int   hp;
     int   nbones;       /* <=14 */
     float bones[NOVA_BONE_MAX][2]; /* fb像素坐标 */
-}; /* 4*4 + 4 + 4 + 4 + 4 + 14*2*4 = 16+16+112 = 144B */
+    /* VV-style extras, APPENDED so the frozen bones[] layout never shifts.
+     * All read via the same in-kernel access_process_vm path (no ptrace/fd/
+     * syscall -> no new detection category). 0/empty until real offsets are
+     * dumped on device, exactly like the bone offsets. */
+    int   team;        /* VV ##draw_team */
+    int   armor;       /* VV ##draw_armor */
+    char  name[24];    /* VV ##draw_name  (UTF-16 folded to ASCII) */
+    char  weapon[24];  /* VV ##draw_weapon_txt (UTF-16 folded to ASCII) */
+    /* 追加只读字段: 绘制头甲 / 超体职业 / 敌人手持武器图片 (APPENDED, 不移动冻结区) */
+    int   head_lv;     /* 头盔等级 0..3, 偏移未校准时 -1 */
+    int   vest_lv;     /* 护甲等级 0..3, 偏移未校准时 -1 */
+    u32   prof_id;     /* 超体职业枚举 id, 0=未知 */
+    u32   wimg_id;     /* 手持武器图标枚举 id (对应 nova_weapon_icons.h) */
+    int   dist_m;      /* 敌人距离(米), 0=未知; 用于自瞄距离/范围过滤 */
+    int   offscreen;   /* 1 = W2S 失败/屏幕外, 仅用于背敌360°箭头 */
+    float dir_x;       /* 屏幕外方向 Q16 (-65536..65536) 存于 float 位模式 */
+    float dir_y;       /* 同上 y; 以准星为中心, 纯整数读写 */
+    int   kills;       /* 淘汰数, 偏移未校准时 -1 */
+    int   deaths;      /* 死亡数, 偏移未校准时 -1 */
+    int   is_king;     /* 1 = 当前淘汰王 (本地快照内淘汰数最高) */
+}; /* 144B + 4 + 4 + 24 + 24 + 48 = 248B */
 
 /*
  * Return the read-only front-buffer snapshot of the target array and write

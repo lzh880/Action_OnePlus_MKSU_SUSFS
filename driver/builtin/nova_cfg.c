@@ -58,7 +58,7 @@ static void __ncfg_defaults_locked(void)
     __ncfg_s.cfg[__NC_S3] = 1;
     __ncfg_s.cfg[__NC_S4] = 1;
     __ncfg_s.cfg[__NC_AVTR] = 1;
-    __ncfg_s.cfg[__NC_SHARE] = 0;
+    __ncfg_s.cfg[__NC_SHARE2] = 0;
     __ncfg_s.cfg[__NC_SHRNG] = 100;
     __ncfg_s.cfg[__NC_SHSRC] = 0;
     __ncfg_s.cfg[__NC_ASAVE] = 1;
@@ -233,7 +233,7 @@ void __ncfg_auto_init(void)
     __na_set_aim_en(__ncfg_s.cfg[__NC_AIM] ? 1u : 0u);
     __na_set_recoil_en(__ncfg_s.cfg[__NC_REC] ? 1u : 0u);
     if (__nh_set_enabled)
-        __nh_set_enabled(__ncfg_s.cfg[__NC_SHARE] ? 1u : 0u);
+        __nh_set_enabled(__ncfg_s.cfg[__NC_SHARE2] ? 1u : 0u);
 }
 
 /* ---- 配件/子弹位图 (索引 = nova_loot_catalog.h 表内位置) ---- */

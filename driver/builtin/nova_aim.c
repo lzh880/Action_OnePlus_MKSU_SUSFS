@@ -79,6 +79,8 @@
 #include <linux/seqlock.h>
 #include <linux/export.h>
 #include <linux/version.h>
+#include <linux/slab.h>        /* kmalloc/kfree for game-id VMA path scan */
+#include <linux/path.h>        /* d_path() */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
 #include <linux/mmap_lock.h>
 #include <linux/sched.h>       /* task_pid_nr */
@@ -94,6 +96,11 @@
 #endif
 
 #include "nova_aim.h"
+#include "nova_target.h"
+#include "nova_cfg.h"
+#include "nova_loot.h"
+#include "nova_loot_catalog.h"
+#include "nova_weapon_icons.h"
 
 /* ------------------------------------------------------------------ */
 /* Q16.16 fixed-point core. 1.0 == 65536. ALL math below is integer.   */
@@ -251,6 +258,10 @@ static u32      __na_hit_ok;
 static unsigned long __na_react_at;
 static s32      __na_cur_yaw, __na_cur_pitch;
 static s32      __na_aim_t;     /* Q16 seconds */
+/* 腰射/开镜自定义参数生效值 (由 __na_pick_aim_target 按配置写入) */
+static s32      __na_prof_ease = 786432, __na_prof_step = 786432;
+static s32      __na_prof_hit  = 26214;
+static u32      __na_prof_react = 60;
 
 /* recoil branch state */
 static u32      __na_recoil_en;
@@ -263,9 +274,20 @@ static struct __na_curve __na_custom;
 /* loop control */
 static u32 __maybe_unused __na_ready = 1;
 static u32      __na_aim_active;
+static u32      __na_aim_en;      /* VV-panel master switch: 1 = aim enabled */
 static u32      __na_recoil_active;
 static u32      __na_scan_cd;   /* randomised scan countdown */
 static u32      __na_disc_cd;   /* auto-discovery throttle countdown */
+
+/* ---- 内存读画像随机化 (反内核态时序边信道, 爸爸 2026-12-22 指令) ----
+ * 目标: 让 access_process_vm 的调用节律/地址序列不可预测, 反作弊即使有
+ * 内核组件也看不到"固定20Hz + 从头到尾顺序扫actor"的机器特征.
+ *   burst_left  : 剩余突发帧数 (连续几帧密集读)
+ *   quiet_left  : 剩余静默帧数 (突然停几帧不读)
+ *   actor_phase : actor 遍历起点, 每帧轮转 (不是每次都从 0 开始) */
+static u32      __na_burst_left;
+static u32      __na_quiet_left;
+static u32      __na_actor_phase;
 
 /* Kernel-only game-process auto discovery. task->comm is 15 chars on Android,
  * so match a prefix. Add more game comm prefixes here (no APK needed). */
@@ -276,6 +298,34 @@ static const char *const __na_game_comms[] = {
 #ifndef __NA_AUTO_SO
 #define __NA_AUTO_SO "libUE4.so"
 #endif
+
+/* ------------------------------------------------------------------ */
+/* Game identity: task->comm is truncated to 15 chars on Android, so all
+ * three tencent games share "com.tencent.tmg" and CANNOT be told apart by
+ * comm. Resolve the full package name from the process VMA shebang path
+ * (d_path of a mapped APK/ODEX file), then map to a stable numeric id.
+ * nova_draw uses __na_game_id() to load a per-game feature menu.
+ * ------------------------------------------------------------------ */
+enum {
+    __NA_GAME_NONE = 0,
+    __NA_GAME_PUBG = 1,     /* 和平精英  UE4          com.tencent.tmgp.pubgmhd */
+    __NA_GAME_HOK  = 2,     /* 王者荣耀  Unity/IL2CPP com.tencent.tmgp.sgame   */
+    __NA_GAME_DFM  = 3,     /* 三角洲    UE5          com.tencent.tmgp.dfm     */
+    __NA_GAME_VCT  = 4,     /* 无畏契约  UE4          com.tencent.tmgp.codev   */
+};
+/* bit mask for per-game menu gating in nova_draw (BIT(id-1)). */
+#define __NA_GAME_Mask(id)  (1u << ((id) - 1))
+#define __NA_GAME_M_ALL     0x0Fu
+static const struct {
+    int   id;
+    const char *pkg;
+} __na_game_pkgs[] = {
+    { __NA_GAME_PUBG, "com.tencent.tmgp.pubgmhd" },
+    { __NA_GAME_HOK,  "com.tencent.tmgp.sgame"   },
+    { __NA_GAME_DFM,  "com.tencent.tmgp.dfm"     },
+    { __NA_GAME_VCT,  "com.tencent.tmgp.codev"   },
+};
+static int __na_curgame = __NA_GAME_NONE;
 static struct hrtimer __na_timer;
 static struct work_struct __na_work;
 
@@ -285,10 +335,11 @@ static int      __na_pid;
  * 全部为占位值，真机按 libUE4.so 版本校准后改这里重编译。
  * module_base 由 __na_auto_base() 内核自动发现覆盖。 */
 #ifndef __NA_DFLT_SCREEN_W
-#define __NA_DFLT_SCREEN_W 2560
+/* 真机实测 2026-12-23 (一加 Ace6T / PLR110 / wm size): 1272x2800 竖屏 */
+#define __NA_DFLT_SCREEN_W 1272
 #endif
 #ifndef __NA_DFLT_SCREEN_H
-#define __NA_DFLT_SCREEN_H 1440
+#define __NA_DFLT_SCREEN_H 2800
 #endif
 #ifndef __NA_DFLT_HFOV
 #define __NA_DFLT_HFOV 90.0f
@@ -306,6 +357,70 @@ static u32      __na_ray_slot;
 static u32      __na_ray_valid;
 static u32      __na_ray_vis;
 
+/* ---- 巡查预警 (cfg86): 只读统计本地异常内存观测节奏, 不读反作弊进程 ----
+ * 反作弊巡查/异常视角常伴随对同一进程的高频 read/写或异常 watching; 这里
+ * 仅基于已有 __na_scan_targets 帧计数与时序差值做启发式预警, 纯整数、零日志. */
+static u32      __na_patrol_ticks;
+static u32      __na_patrol_flags;   /* bit0=短时高频读, bit1=异常长间隔 */
+u32             __na_patrol_alert;   /* 供 nova_draw 只读显示 */
+static unsigned long __na_patrol_last;
+
+/* ---- 只读字符串匹配辅助 (武器图标/超体职业/自定义类名) ---- */
+static int __na_casecmp(const char *a, const char *b)
+{
+    while (*a && *b) {
+        int x = (int)(u8)*a, y = (int)(u8)*b;
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y) return 0;
+        a++; b++;
+    }
+    return *a == 0 && *b == 0;
+}
+static int __na_cstr_has(const char *hay, const char *needle)
+{
+    if (!hay || !needle || !needle[0]) return 0;
+    while (*hay) {
+        const char *a = hay, *b = needle;
+        while (*a && *b) {
+            int x = (int)(u8)*a, y = (int)(u8)*b;
+            if (x >= 'A' && x <= 'Z') x += 32;
+            if (y >= 'A' && y <= 'Z') y += 32;
+            if (x != y) break;
+            a++; b++;
+        }
+        if (!*b) return 1;
+        hay++;
+    }
+    return 0;
+}
+/* 把 UTF-16LE 字节中的 ASCII 折成小写串 (复用已有 name/weapon 缓冲) */
+static void __na_ascii_fold(const char *utf16, char *out, int cap)
+{
+    int i, o = 0;
+    if (!utf16 || cap < 2) { if (cap) out[0] = 0; return; }
+    for (i = 0; i + 1 < cap - 1 && o < cap - 1; i += 2) {
+        u8 c = (u8)utf16[i];
+        if (utf16[i + 1]) break;
+        if (!c) break;
+        if (c >= 'A' && c <= 'Z') c += 32;
+        out[o++] = (char)c;
+    }
+    out[o] = 0;
+}
+static u32 __na_wicon_for(const char *weapon_ascii)
+{
+    int i;
+    if (!weapon_ascii || !weapon_ascii[0]) return 0;
+    for (i = 0; i < NOVA_WICON_N; i++) {
+        char key[24];
+        __na_ascii_fold(__na_wicons[i].key, key, sizeof(key));
+        if (__na_cstr_has(weapon_ascii, key))
+            return __na_wicons[i].id;
+    }
+    return 0;
+}
+
 /* target array: DOUBLE BUFFER (producer here, consumer nova_draw in atomic
  * context). Producer fills the BACK buffer with no concurrent reader, then
  * publishes by one atomic pointer switch; the FRONT buffer is immutable
@@ -322,6 +437,7 @@ static u32               __na_fb_w, __na_fb_h;          /* fb pixels, configurab
 struct nova_target *__na_gt(int *out_count)
 {
     int f = smp_load_acquire(&__na_tg_front);
+    /* 一帧内同时发布 target / world / loot 三个快照 (common front) */
     if (out_count)
         *out_count = READ_ONCE(__na_tg_n[f]);
     return __na_tg_buf[f];
@@ -332,6 +448,34 @@ struct nova_world_snap *__na_get_world_snap(void)
 {
     int f = smp_load_acquire(&__na_tg_front);
     return &__na_ws_buf[f];
+}
+
+/* VV 物资只读快照 (与 target/world 共用 front, 同一帧发布, 无锁读).
+ * 双缓冲 + 原子 front, 未校准或未开启时 n=0, nova_draw 按空处理. */
+static struct nova_loot_snap __na_loot_buf[2];
+struct nova_loot_snap *__na_get_loot_snap(void)
+{
+    int f = smp_load_acquire(&__na_tg_front);
+    return &__na_loot_buf[f];
+}
+/* 从 UClass 名称字符串匹配 VV loot_catalog.json 中的 itemClass (子串).
+ * 纯整数逐字符比较, 无浮点/无分配; 未命中返回 NULL. */
+static const struct nova_loot_entry *__na_lc_match(const char *cls)
+{
+    int i;
+    if (!cls || !cls[0])
+        return NULL;
+    for (i = 0; i < NOVA_LOOT_CAT_N; i++) {
+        const char *pat = __na_loot_cat[i].cls;
+        const char *a = cls, *b = pat;
+        while (*a && *b) {
+            if (*a != *b) break;
+            a++; b++;
+        }
+        if (!*b)
+            return &__na_loot_cat[i];
+    }
+    return NULL;
 }
 /* DRM integration / SET_FB: publish fb pixel dimensions used by W2S. */
 void __na_sfs(u32 w, u32 h)
@@ -353,12 +497,223 @@ u32 __na_gf(void)
 {
     return READ_ONCE(__na_firing);
 }
+/* ---- MOBA 技能落点吸附自瞄 (王者荣耀, 纯内核只读快照) ----
+ * 与 FPS 的 __na_gr() 角速度通道完全独立:
+ *   __na_set_moba_aim(1) 打开后, nova_draw.c 的真手指触摸抬起事件会调用
+ *   __na_moba_snap(&x,&y) 把落点吸附到最近可见敌人屏幕坐标 (读同源 __na_gt()
+ *   只读快照, 零写入游戏内存/零hook/零注入用户进程). 技能释放始终由真人手指
+ *   触发, 内核只修正落点, 不合成完整点击. */
+/* 落点吸附半径 (fb 像素): 按下点附近 1400px 内可见敌人即接管, 覆盖全屏技能 */
+#define __NA_MOB_RADIUS_PX  1400
+/* 预判: 用 __na_gt() 同源快照里的敌人相对位移估计瞬时速度 (Q16 像素/秒),
+ * 按技能飞行时间 lead_ms 外推落点, 全程纯整数只读、零浮点. */
+#define __NA_MOB_LEAD_MS    220
+#define __NA_MOB_VEL_MAX    2400   /* Q16 px/s 上限钳制, 防 Actor 瞬移抖飞 */
+static s32      __na_moba_lx[NOVA_TARGET_MAX];  /* 上一帧位置 Q16 px */
+static s32      __na_moba_ly[NOVA_TARGET_MAX];
+static s32      __na_moba_vx[NOVA_TARGET_MAX];  /* 估计速度 Q16 px/s */
+static s32      __na_moba_vy[NOVA_TARGET_MAX];
+static u32      __na_moba_prev_n;
+static int      __na_moba_prev_front;
+static unsigned long __na_moba_prev_j;
+static u32 __na_moba_aim_en;
+static u32 __na_moba_skills = 0xf;       /* bit0..3 = 1/2/3/4 技能自瞄开关, 默认全开 */
+static int __na_moba_lock = -1;          /* 按住期间锁定的目标槽位 */
+void __na_set_moba_aim(int enable)
+{
+    WRITE_ONCE(__na_moba_aim_en, enable ? 1u : 0u);
+    if (!enable) __na_moba_lock = -1;
+}
+/* 1/2/3/4 技能独立开关: mask bit N = 技能 N+1 允许自瞄, 关掉的技能手势直通 */
+void __na_set_moba_skills(u32 mask)
+{
+    WRITE_ONCE(__na_moba_skills, mask & 0xf);
+}
+int __na_moba_skill_allowed(int slot)
+{
+    if (slot < 0 || slot > 3)
+        return 0;
+    return (int)((READ_ONCE(__na_moba_skills) >> slot) & 1u);
+}
+/* 头像环命中: 精准锁定 caller 指定的 __na_gt() 目标槽位 (0..NOVA_TARGET_MAX) */
+int __na_moba_select_slot(int slot)
+{
+    int cnt = 0;
+    struct nova_target *tg;
+
+    if (slot < 0 || !READ_ONCE(__na_moba_aim_en))
+        return 0;
+    tg = __na_gt(&cnt);
+    if (!tg || slot >= cnt || !tg[slot].visible)
+        return 0;
+    __na_moba_lock = slot;
+    return 1;
+}
+void __na_moba_unlock(void)
+{
+    __na_moba_lock = -1;
+}
+int __na_moba_enabled(void)
+{
+    return READ_ONCE(__na_moba_aim_en);
+}
+/* 速度估计: 在 60Hz tick 里对同源 __na_gt() 快照做一阶差分, 供按下瞬间
+ * 预判用. 索引按槽位, 只记录可见目标; 目标切换/超时则清零避免错配. */
+static void __na_moba_vel_tick(void)
+{
+    int cnt = 0, i;
+    struct nova_target *tg;
+    unsigned long now = jiffies;
+    u32 dt_ms;
+    int cur_front;
+
+    if (!READ_ONCE(__na_moba_aim_en))
+        return;
+    tg = __na_gt(&cnt);
+    if (!tg || cnt <= 0 || cnt > NOVA_TARGET_MAX) {
+        __na_moba_prev_n = 0;
+        return;
+    }
+    cur_front = smp_load_acquire(&__na_tg_front);
+    dt_ms = jiffies_to_msecs(now - __na_moba_prev_j);
+    if (!__na_moba_prev_n || __na_moba_prev_n != (u32)cnt ||
+        dt_ms < 8 || dt_ms > 200) {
+        __na_moba_prev_n = (u32)cnt;
+        __na_moba_prev_front = cur_front;
+        __na_moba_prev_j = now;
+        for (i = 0; i < cnt; i++) {
+            __na_moba_lx[i] = __na_f2q(__na_ldf(&tg[i].bx));
+            __na_moba_ly[i] = __na_f2q(__na_ldf(&tg[i].by));
+            __na_moba_vx[i] = 0;
+            __na_moba_vy[i] = 0;
+        }
+        return;
+    }
+    /* front 未翻页 = 同一帧快照: 保留上次速度, 不重复差分;
+     * 不更新 prev_j, 让下次翻页的 dt 覆盖完整静默窗口, 速度更准. */
+    if (cur_front == __na_moba_prev_front)
+        return;
+    for (i = 0; i < cnt; i++) {
+        s32 bx = __na_f2q(__na_ldf(&tg[i].bx));
+        s32 by = __na_f2q(__na_ldf(&tg[i].by));
+        s32 dx = bx - __na_moba_lx[i], dy = by - __na_moba_ly[i];
+        s32 vx, vy;
+        /* 槽位身份校验: 位移超过 400px/帧视为 Actor 换位, 不产生速度 */
+        if (dx > (400 << 16) || dx < -(400 << 16) ||
+            dy > (400 << 16) || dy < -(400 << 16)) {
+            __na_moba_vx[i] = 0; __na_moba_vy[i] = 0;
+            __na_moba_lx[i] = bx; __na_moba_ly[i] = by;
+            continue;
+        }
+        vx = (s32)(((s64)dx * 1000) / dt_ms);
+        vy = (s32)(((s64)dy * 1000) / dt_ms);
+        if (vx >  __NA_MOB_VEL_MAX) vx =  __NA_MOB_VEL_MAX;
+        if (vx < -__NA_MOB_VEL_MAX) vx = -__NA_MOB_VEL_MAX;
+        if (vy >  __NA_MOB_VEL_MAX) vy =  __NA_MOB_VEL_MAX;
+        if (vy < -__NA_MOB_VEL_MAX) vy = -__NA_MOB_VEL_MAX;
+        /* 一阶低通, 抑制单帧坐标抖动 */
+        __na_moba_vx[i] = (__na_moba_vx[i] * 2 + vx) / 3;
+        __na_moba_vy[i] = (__na_moba_vy[i] * 2 + vy) / 3;
+        __na_moba_lx[i] = bx;
+        __na_moba_ly[i] = by;
+    }
+    __na_moba_prev_j = now;
+    __na_moba_prev_front = cur_front;
+}
+/* 返回 1 表示已把 (x,y) 吸附到最近可见敌人(含预判); 0 = 未改动 */
+int __na_moba_snap(int *x, int *y)
+{
+    int cnt = 0, i, found = 0;
+    s64 best = ((s64)1 << 60);
+    struct nova_target *tg;
+    s32 bx, by, dx, dy, best_x = 0, best_y = 0, best_vx = 0, best_vy = 0;
+    int best_i = -1;
+
+    if (!x || !y || !READ_ONCE(__na_moba_aim_en))
+        return 0;
+    tg = __na_gt(&cnt);
+    if (!tg || cnt <= 0)
+        return 0;
+    for (i = 0; i < cnt; i++) {
+        s64 d;
+        if (!tg[i].visible)      /* 只吸可见红目标, 与 FPS 锁定规则一致 */
+            continue;
+        bx = __na_f2q(__na_ldf(&tg[i].bx));
+        by = __na_f2q(__na_ldf(&tg[i].by));
+        dx = bx - ((s32)*x << 16);
+        dy = by - ((s32)*y << 16);
+        d = (s64)dx * dx + (s64)dy * dy;
+        if (d < best) {
+            best = d; found = 1; best_i = i;
+            best_x = bx; best_y = by;
+        }
+    }
+    if (found && best <= ((s64)__NA_MOB_RADIUS_PX << 16) *
+                        ((s64)__NA_MOB_RADIUS_PX << 16)) {
+        __na_moba_lock = best_i;
+        /* 按下瞬间就带预判 (与按住态 __na_moba_track 一致) */
+        {
+            s32 lx = (s32)(((s64)__na_moba_vx[best_i] * __NA_MOB_LEAD_MS) / 1000);
+            s32 ly = (s32)(((s64)__na_moba_vy[best_i] * __NA_MOB_LEAD_MS) / 1000);
+            s32 px = (best_x + lx) >> 16;
+            s32 py = (best_y + ly) >> 16;
+            u32 w = READ_ONCE(__na_fb_w), h = READ_ONCE(__na_fb_h);
+            if (px < 0) px = 0;
+            if (py < 0) py = 0;
+            if (w && (u32)px >= w) px = (s32)w - 1;
+            if (h && (u32)py >= h) py = (s32)h - 1;
+            *x = px; *y = py;
+        }
+        return 1;
+    }
+    return 0;
+}
+/* 实时追踪: 按住期间每帧调用, 按锁定槽位 + 预判给出当前落点.
+ * 返回 1 表示目标仍有效, 0 = 目标死亡/离场 -> 松手按真实手指释放. */
+int __na_moba_track(int *x, int *y)
+{
+    int cnt = 0;
+    struct nova_target *tg;
+    s32 lx, ly, px, py;
+    u32 w, h;
+
+    if (!x || !y || !READ_ONCE(__na_moba_aim_en) ||
+        __na_moba_lock < 0 || __na_moba_lock >= NOVA_TARGET_MAX)
+        return 0;
+    tg = __na_gt(&cnt);
+    if (!tg || __na_moba_lock >= cnt || !tg[__na_moba_lock].visible)
+        return 0;
+    /* 预判外推 (vx/vy 为 Q16 px/s) */
+    lx = (s32)(((s64)__na_moba_vx[__na_moba_lock] * __NA_MOB_LEAD_MS) / 1000);
+    ly = (s32)(((s64)__na_moba_vy[__na_moba_lock] * __NA_MOB_LEAD_MS) / 1000);
+    px = (__na_f2q(__na_ldf(&tg[__na_moba_lock].bx)) + lx) >> 16;
+    py = (__na_f2q(__na_ldf(&tg[__na_moba_lock].by)) + ly) >> 16;
+    w = READ_ONCE(__na_fb_w); h = READ_ONCE(__na_fb_h);
+    if (px < 0) px = 0;
+    if (py < 0) py = 0;
+    if (w && (u32)px >= w) px = (s32)w - 1;
+    if (h && (u32)py >= h) py = (s32)h - 1;
+    *x = px;
+    *y = py;
+    return 1;
+}
 /* 游戏是否处于已连接状态 (由 __na_tick 的生命周期检测维护):
  * 游戏运行中返回非0, 游戏退出后 __na_pid 被清零返回0.
  * 供 nova_draw 做 HUD 自动连接/退出联动. 代号化导出, 无 cheat 语义。 */
 int __na_game_alive(void)
 {
     return READ_ONCE(__na_pid) > 0;
+}
+/* VV-style panel master switches. Weak-callable from nova_draw.c. */
+void __na_set_aim_en(int enable)
+{
+    WRITE_ONCE(__na_aim_en, enable ? 1u : 0u);
+}
+void __na_set_recoil_en(int enable)
+{
+    WRITE_ONCE(__na_recoil_en, enable ? 1u : 0u);
+    if (!enable)
+        WRITE_ONCE(__na_firing, 0);
 }
 static void __na_clear(void);   /* fwd decl: 定义在下方, lifecycle reset 用 */
 /* explicit prototype: v6.12 five-arg form, drift -> build failure */
@@ -480,10 +835,10 @@ static void __na_recoil_comp(const struct __na_curve *r, int shot,
 /* ------------------------------------------------------------------ */
 static void __na_new_target(s32 yaw, s32 pitch)
 {
-    s32 hr = __NA_HIT_LO_Q +
-             __na_mul(__NA_HIT_HI_Q - __NA_HIT_LO_Q, __na_randf());
-    u32 ms = (u32)__NA_REACT_MS_LO +
-             (u32)(((u64)__na_randf() * (__NA_REACT_MS_HI - __NA_REACT_MS_LO)) >> 16);
+    s32 hr = __na_prof_hit +
+             __na_mul(__NA_HIT_HI_Q - __na_prof_hit, __na_randf());
+    u32 ms = __na_prof_react +
+             (u32)(((u64)__na_randf() * 60u) >> 16);
     __na_tgt_yaw = yaw;
     __na_tgt_pitch = pitch;
     __na_hit_ok = (__na_randf() < hr) ? 1u : 0u;
@@ -497,9 +852,9 @@ static void __na_human_update(s32 yaw_err, s32 pitch_err,
     *out_yaw = 0; *out_pitch = 0;
     if (!__na_tgt_valid || !__na_hit_ok) return;
     if (time_before(jiffies, __na_react_at)) return;
-    dyaw = __na_clamp(__na_norm180(yaw_err), -__NA_MAX_STEP_Q, __NA_MAX_STEP_Q);
-    dpit = __na_clamp(__na_norm180(pitch_err), -__NA_MAX_STEP_Q, __NA_MAX_STEP_Q);
-    e = __NA_Q_ONE - __na_exp_neg(__na_mul(__NA_EASE_K_Q, __NA_DT_Q));
+    dyaw = __na_clamp(__na_norm180(yaw_err), -__na_prof_step, __na_prof_step);
+    dpit = __na_clamp(__na_norm180(pitch_err), -__na_prof_step, __na_prof_step);
+    e = __NA_Q_ONE - __na_exp_neg(__na_mul(__na_prof_ease, __NA_DT_Q));
     sy = __na_mul(dyaw, e); sp = __na_mul(dpit, e);
     __na_aim_t += __NA_DT_Q;
     shake = __na_mul(__na_sin(__na_mul(__na_aim_t, __NA_SHAKE_FQ_Q)),
@@ -560,6 +915,17 @@ static int __na_rm(unsigned long addr, void *buf, int len)
     if (!p) { ret = -ESRCH; goto out; }
     t = pid_task(p, PIDTYPE_PID);
     if (!t) { ret = -ESRCH; goto out; }
+    /* dummy read 打乱调用画像: 约 1/4 的真实读之前, 先读一个随机偏移的
+     * 无关地址(范围 ±256B)进 scratch, 让 access_process_vm 的 (addr,len)
+     * 序列掺入噪声, 反作弊无法靠"固定地址集合"指纹化我们的读行为.
+     * 用独立 scratch, 绝不触碰调用者的 buf; 失败也无声忽略. */
+    if ((__na_rand() & 0x3) == 0) {
+        u8 scratch[64];
+        long off = (long)(__na_rand() % 512) - 256;
+        unsigned long dummy = addr + (unsigned long)off;
+        int dlen = 4 + (int)(__na_rand() % 61);   /* 4..64 */
+        (void)access_process_vm(t, dummy, scratch, dlen, 0);
+    }
     get_task_struct(t);
     ret = access_process_vm(t, addr, buf, len, 0);  /* pure read, flags=0 */
     put_task_struct(t);
@@ -606,6 +972,67 @@ static unsigned long __na_auto_base(const char *soname)
     __NA_MMAP_UNLOCK(mm);
     mmput(mm);
     return base;
+}
+
+/* Resolve current game's stable id by scanning mapped file paths for a known
+ * package name. d_path() gives the full path (comm is truncated/unusable).
+ * Called once when autodiscover binds a new pid. Output stored in __na_curgame.
+ * No game/cheat-semantic symbol exported to kallsyms (all __na_* code names). */
+static void __na_detect_game(void)
+{
+    struct pid *p;
+    struct task_struct *t;
+    struct mm_struct *mm;
+    struct vm_area_struct *vma;
+    char *pathbuf;
+    int id = __NA_GAME_NONE;
+    int i;
+
+    if (!__na_pid)
+        return;
+    pathbuf = kmalloc(PATH_MAX, GFP_KERNEL);
+    if (!pathbuf)
+        return;
+    p = find_vpid(__na_pid);
+    if (!p)
+        goto out;
+    t = pid_task(p, PIDTYPE_PID);
+    if (!t)
+        goto out;
+    get_task_struct(t);
+    mm = get_task_mm(t);
+    put_task_struct(t);
+    if (!mm)
+        goto out;
+
+    __NA_MMAP_RDLOCK(mm);
+    for (vma = mm->mmap; vma && id == __NA_GAME_NONE; vma = vma->vm_next) {
+        struct file *f = vma->vm_file;
+        char *s;
+        if (!f)
+            continue;
+        s = d_path(&f->f_path, pathbuf, PATH_MAX);
+        if (IS_ERR(s) || !s)
+            continue;
+        for (i = 0; i < ARRAY_SIZE(__na_game_pkgs); i++) {
+            if (strstr(s, __na_game_pkgs[i].pkg)) {
+                id = __na_game_pkgs[i].id;
+                break;
+            }
+        }
+    }
+    __NA_MMAP_UNLOCK(mm);
+    mmput(mm);
+out:
+    WRITE_ONCE(__na_curgame, id);
+    kfree(pathbuf);
+}
+
+/* Game id snapshot accessor for nova_draw (code-named export, no semantics).
+ * Returns one of __NA_GAME_* or 0 when no known game is bound. */
+int __na_game_id(void)
+{
+    return READ_ONCE(__na_curgame);
 }
 
 /* read a 64-bit pointer / 32-bit value at a target virtual address */
@@ -661,6 +1088,30 @@ static int __na_w2s(const u32 *m, const u32 pb[3], s32 sw, s32 sh,
     __na_stf(sx, __na_q2f(px));
     __na_stf(sy, __na_q2f(py));
     return (px >= 0 && px <= swq && py >= 0 && py <= shq);
+}
+
+/* VV-style name/weapon: read an UE4 FString (UTF-16LE) data pointer through
+ * the SAME low-exposure access_process_vm path used for bones (no ptrace,
+ * no fd, no syscall -> no new detection surface). Store RAW UTF-16LE bytes
+ * (cap bytes = cap/2 code units); nova_draw renders ASCII via 5x7 and CJK
+ * via the embedded 16x16 bitmap font. Zero detection surface: pure read. */
+static void __na_name_utf16(u64 strptr, char *out, int cap)
+{
+    int bytes = cap;
+
+    out[0] = 0;
+    if (!strptr || cap < 2)
+        return;
+    if (__na_rm((unsigned long)strptr, out, bytes) != bytes) {
+        out[0] = 0;
+        return;
+    }
+    /* ensure NUL-termination on a UTF-16 code-unit boundary */
+    {
+        int i;
+        for (i = 0; i + 1 < bytes; i += 2)
+            if (out[i] == 0 && out[i + 1] == 0) { out[i] = 0; break; }
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -719,9 +1170,19 @@ static void __na_scan_targets(void)
     buf = __na_tg_buf[back];
     ws = &__na_ws_buf[back];
     memset(ws, 0, sizeof(*ws));         /* back 快照无并发读者, 直接清 */
+    memset(&__na_loot_buf[back], 0, sizeof(__na_loot_buf[back]));
 
+    /* actor 分批轮转: 遍历起点每帧随机轮转, 不再每次都从 actor[0] 顺序扫.
+     * 让 access_process_vm 访问地址序列在各 actor 间跳变, 无法被指纹化为
+     * "固定升序数组遍历". 仍遍历全部 n 个 actor (环形), 功能不受影响. */
+    if (n > 1) {
+        __na_actor_phase = (__na_actor_phase + 1 + (__na_rand() % 7)) % n;
+    } else {
+        __na_actor_phase = 0;
+    }
     for (i = 0; i < n && out < NOVA_TARGET_MAX; i++) {
-        u64 actor = __na_rd64((unsigned long)(actors + (u64)i * 8));
+        u32 ai = (__na_actor_phase + i) % n;   /* 环形起点 */
+        u64 actor = __na_rd64((unsigned long)(actors + (u64)ai * 8));
         s32 hp;
         s64 sq;   /* s64: squared Q16 sum cannot overflow; unused anyway */
         u32 team, vis;
@@ -765,12 +1226,100 @@ static void __na_scan_targets(void)
         t->visible = (int)vis;
         t->color = vis ? NOVA_COLOR_VISIBLE : NOVA_COLOR_COVER;
         t->hp = hp >> 16;          /* Q16 -> integer HP */
-        sq = (s64)__na_mul(__na_f2q(wpos[0]), __na_f2q(wpos[0])) +
-             (s64)__na_mul(__na_f2q(wpos[1]), __na_f2q(wpos[1])) +
-             (s64)__na_mul(__na_f2q(wpos[2]), __na_f2q(wpos[2]));
+
+        /* VV-style extras: same in-kernel read path, guarded by offsets so
+         * an uncalibrated table yields empty/zero (never garbage). */
+        t->team = (int)team;
+        t->head_lv = -1; t->vest_lv = -1;
+        t->kills = -1; t->deaths = -1;
+        if (__na_off.APawn_Armor)
+            t->armor = (int)(__na_f2q(__na_rdf((unsigned long)
+                        (actor + __na_off.APawn_Armor))) >> 16);
+        if (__na_off.APawn_HeadLevel)
+            t->head_lv = (int)(__na_f2q(__na_rdf((unsigned long)
+                        (actor + __na_off.APawn_HeadLevel))) >> 16);
+        if (__na_off.APawn_VestLevel)
+            t->vest_lv = (int)(__na_f2q(__na_rdf((unsigned long)
+                        (actor + __na_off.APawn_VestLevel))) >> 16);
+        if (__na_off.APawn_ProfId)
+            t->prof_id = __na_rd32((unsigned long)
+                        (actor + __na_off.APawn_ProfId));
+        if (__na_off.APawn_Kills)
+            t->kills = (int)(__na_f2q(__na_rdf((unsigned long)
+                        (actor + __na_off.APawn_Kills))) >> 16);
+        if (__na_off.APawn_Deaths)
+            t->deaths = (int)(__na_f2q(__na_rdf((unsigned long)
+                        (actor + __na_off.APawn_Deaths))) >> 16);
+        if (__na_off.APawn_ClassPtr) {
+            char cls[64];
+            u64 np = __na_rd64((unsigned long)(actor + __na_off.APawn_ClassPtr));
+            cls[0] = 0;
+            if (np) {
+                int ck;
+                for (ck = 0; ck < 62; ck++) {
+                    u8 ch = (u8)__na_rd32((unsigned long)(np + ck));
+                    if (!ch) break;
+                    cls[ck] = (char)ch;
+                }
+                cls[ck] = 0;
+            }
+            if (__ncfg_custom_class_match(cls))
+                t->prof_id |= 0x80000000u;  /* bit31 = 类名锁命中 */
+        }
+        if (__na_off.APawn_PlayerState) {
+            u64 ps = __na_rd64((unsigned long)
+                        (actor + __na_off.APawn_PlayerState));
+            if (ps && __na_off.APlayerState_NamePtr)
+                __na_name_utf16(__na_rd64((unsigned long)
+                        (ps + __na_off.APlayerState_NamePtr)),
+                        t->name, sizeof(t->name));
+        }
+        if (__na_off.APawn_WeaponNamePtr)
+            __na_name_utf16(__na_rd64((unsigned long)
+                        (actor + __na_off.APawn_WeaponNamePtr)),
+                        t->weapon, sizeof(t->weapon));
+        {
+            char wpn[24];
+            __na_ascii_fold(t->weapon, wpn, sizeof(wpn));
+            t->wimg_id = __na_wicon_for(wpn);
+        }
+        /* 距离(米): 世界坐标厘米 -> Q16 -> 米, 单轴 s32 不溢出, 纯整数 */
+        {
+            s32 sx = __na_f2q(wpos[0]) - ((s32)self_x << 16);
+            s32 sy = __na_f2q(wpos[1]) - ((s32)self_y << 16);
+            s32 sz = __na_f2q(wpos[2]);
+            s64 d2 = (s64)sx * sx + (s64)sy * sy + (s64)sz * sz;
+            s32 dm = 0;
+            if (d2 > 0) {
+                u64 v = (u64)(d2 >> 16);   /* (cm*Q16)^2 / Q16 = cm^2 * Q16 */
+                u64 r = 1ULL << 24;        /* sqrt 初值 */
+                int it;
+                for (it = 0; it < 8; it++)
+                    r = (r + v / r) >> 1;  /* r ~ cm * 256 */
+                dm = (int)(r / 25600ULL);  /* cm*256 / (100*256) = 米 */
+            }
+            t->dist_m = dm;
+        }
         /* keep a rough size hint in w/h from projected bbox below; x/y center */
-        if (!__na_w2s(mvp, wpos, (s32)sw, (s32)sh, &t->bx, &t->by))
+        if (!__na_w2s(mvp, wpos, (s32)sw, (s32)sh, &t->bx, &t->by)) {
+            /* 屏幕外方向: 用相机右/前向量投影世界相对方向 (纯整数),
+             * 若相机正交基不可用则退化为世界 dx/dy 归一化, 零 FP. */
+            s32 dx = __na_f2q(wpos[0]) - ((s32)self_x << 16);
+            s32 dy = __na_f2q(wpos[1]) - ((s32)self_y << 16);
+            s32 c0 = __na_f2q(mvp[0]), c1 = __na_f2q(mvp[1]);
+            s32 r0 = __na_f2q(mvp[4]), r1 = __na_f2q(mvp[5]);
+            s32 rx = __na_mul(dx, r0) + __na_mul(dy, r1);
+            s32 fy = -(__na_mul(dx, c0) + __na_mul(dy, c1));
+            s32 ax = rx < 0 ? -rx : rx, ay = fy < 0 ? -fy : fy;
+            s32 m = ax > ay ? ax : ay;
+            if (m <= 0) { rx = 0; fy = -__NA_Q_ONE; m = __NA_Q_ONE; }
+            rx = __na_div(rx, m);
+            fy = __na_div(fy, m);
+            t->offscreen = 1;
+            __na_stf(&t->dir_x, (u32)rx);
+            __na_stf(&t->dir_y, (u32)fy);
             continue;                      /* behind camera / off screen */
+        }
 
         /* per-bone W2S (indices from offset table) -> FINAL fb PIXELS */
         if (bonebase) {
@@ -807,6 +1356,77 @@ static void __na_scan_targets(void)
         out++;
     }
 
+    /* VV 物资采集: 仅当偏移表全部校准后扫描, 否则 n=0 (不伪造坐标).
+     * 与敌人同一 __na_rm() 只读 access_process_vm 通道, 无 hook/注入. */
+    if (__na_off.LootActors && __na_off.LootActorsCount &&
+        __na_off.LootItemId && __na_off.LootClassPtr && __na_off.LootLocation) {
+        u64 loots = __na_rd64((unsigned long)(level + __na_off.LootActors));
+        u32 ln = __na_rd32((unsigned long)(level + __na_off.LootActorsCount));
+        struct nova_loot_snap *ls = &__na_loot_buf[back];
+        if (loots && ln && ln <= 256) {
+            u32 li;
+            for (li = 0; li < ln && ls->n < NOVA_LOOT_MAX; li++) {
+                u64 la = __na_rd64((unsigned long)(loots + (u64)li * 8));
+                u32 wpos[3];
+                int k;
+                char cls[64];
+                const struct nova_loot_entry *e;
+                struct nova_loot_item *it;
+                if (!la) continue;
+                cls[0] = 0;
+                /* UClass 名称指针为 ASCII/UTF-16 短串, 逐字节读到 cls[64] */
+                {
+                    u64 np = __na_rd64((unsigned long)(la + __na_off.LootClassPtr));
+                    for (k = 0; k < 62 && np; k++) {
+                        u8 ch = (u8)__na_rd32((unsigned long)(np + k));
+                        if (!ch) break;
+                        cls[k] = (char)ch;
+                    }
+                    cls[k] = 0;
+                }
+                e = __na_lc_match(cls);
+                if (!e) continue;
+                wpos[0] = __na_rdf((unsigned long)(la + __na_off.LootLocation + 0));
+                wpos[1] = __na_rdf((unsigned long)(la + __na_off.LootLocation + 4));
+                wpos[2] = __na_rdf((unsigned long)(la + __na_off.LootLocation + 8));
+                /* 自定义物资(900008): 类名需命中用户自定义子串表 */
+                if (e->item_id == 900008 &&
+                    !__ncfg_custom_loot_match(cls))
+                    continue;
+                it = &ls->item[ls->n];
+                if (__na_w2s(mvp, wpos, (s32)sw, (s32)sh,
+                             &it->bx, &it->by)) {
+                    s32 lx = __na_f2q(wpos[0]) - ((s32)self_x << 16);
+                    s32 ly = __na_f2q(wpos[1]) - ((s32)self_y << 16);
+                    s32 lz = __na_f2q(wpos[2]);
+                    s64 l2 = (s64)lx * lx + (s64)ly * ly + (s64)lz * lz;
+                    u64 r = 1ULL << 24;
+                    int it2;
+                    for (it2 = 0; it2 < 8 && l2 > 0; it2++)
+                        r = (r + (u64)(l2 >> 16) / r) >> 1;
+                    it->dist_m = l2 > 0 ? (int)(r / 25600ULL) : 0;
+                    /* 自定义颜色覆盖 (LCOL 索引 9 = 使用物品表原色, 0..8 = 调色板) */
+                    it->color = (__ncfg_get_val(__NC_LCOL) == 9)
+                                ? e->text_color
+                                : __ncfg_get()->color_loot;
+                    it->item_id = e->item_id;
+                    it->category = e->category;
+                    strncpy(it->name, e->tag, sizeof(it->name) - 1);
+                    it->name[sizeof(it->name) - 1] = 0;
+                    ls->n++;
+                }
+            }
+        }
+    }
+
+    /* 淘汰王: 本地只读快照内 kills 最高者 (kills>=0 且已校准偏移) */
+    if (__na_off.APawn_Kills) {
+        int j, kbest = -1, kmax = -1;
+        for (j = 0; j < out; j++)
+            if (buf[j].kills > kmax) { kmax = buf[j].kills; kbest = j; }
+        if (kbest >= 0) buf[kbest].is_king = 1;
+    }
+
     /* publish: count first, then release-store the front index. nova_draw's
      * smp_load_acquire(front) pairs with this barrier -> consistent frame. */
     /* world snap 与 target 共用 front: 同一帧发布, 双端一致.
@@ -822,6 +1442,49 @@ static void __na_scan_targets(void)
 /* pick nearest visible target -> feed aim branch (only RED is lockable)  */
 /* Reads the immutable FRONT snapshot; no lock, no seqlock needed.        */
 /* ------------------------------------------------------------------ */
+/* 本地武器类名只读采样 (绝对地址待真机校准; 0=跳过, 不伪造枪类判定) */
+static void __na_local_weapon(char *out, int cap)
+{
+    u64 p;
+    out[0] = 0;
+    if (!__na_off.LocalWeaponNamePtr) return;
+    p = __na_rd64((unsigned long)__na_off.LocalWeaponNamePtr);
+    __na_name_utf16(p, out, cap);
+}
+static int __na_weapon_is_sniper(const char *w)
+{
+    static const char *const k[] = {
+        "AWM", "Kar98", "M24", "SKS", "VSS", "Mini14", "Mk14",
+        "Win94", "SLR", "QBU", "Mosin", "Mk12", "Crossbow", NULL
+    };
+    int i;
+    char a[24];
+    __na_ascii_fold(w, a, sizeof(a));
+    for (i = 0; k[i]; i++)
+        if (__na_cstr_has(a, k[i])) return 1;
+    return 0;
+}
+static int __na_weapon_is_shotgun(const char *w)
+{
+    static const char *const k[] = {
+        "S686", "S1897", "S12K", "DP12", "M1014", "Sawed", "Dragon", NULL
+    };
+    int i;
+    char a[24];
+    __na_ascii_fold(w, a, sizeof(a));
+    for (i = 0; k[i]; i++)
+        if (__na_cstr_has(a, k[i])) return 1;
+    return 0;
+}
+/* 代号化只读枪类判定：供 nova_draw.c 闪镜触摸逻辑识别"手上拿的是喷子"。
+ * 偏移未校准 (LocalWeaponNamePtr==0) 时返回 0，绝不误判。 */
+int __na_is_shotgun(void)
+{
+    char lw[24];
+    __na_local_weapon(lw, sizeof(lw));
+    return __na_weapon_is_shotgun(lw);
+}
+
 static void __na_pick_aim_target(void)
 {
     int i, cnt = 0, best = -1;
@@ -831,17 +1494,59 @@ static void __na_pick_aim_target(void)
     u32 sh = READ_ONCE(__na_fb_h) ? READ_ONCE(__na_fb_h) : __na_off.screen_h;
     s32 swq, shq, halfw, halfh;
     struct nova_target *tg = __na_gt(&cnt);
+    struct nova_aim_profile *prof;
+    int scope = __ncfg_get_val(__NC_SCOPE) ? 1 : 0;
+    int cover_hit = __ncfg_get_val(__NC_COVH) ? 1 : 0;
+    s32 range_m, fov_px, fov_px2;
+    char lw[24];
 
     if (!sw || !sh || !tg || cnt <= 0)
         return;
+    prof = __ncfg_aim_prof(scope);
+    /* 腰射/开镜独立的自定义范围(% 屏幕半径)与距离(m) */
+    range_m = scope ? __ncfg_get_val(__NC_SDST) : __ncfg_get_val(__NC_HDST);
+    {
+        s32 pct = scope ? __ncfg_get_val(__NC_SRNG) : __ncfg_get_val(__NC_HRNG);
+        if (pct <= 0) pct = scope ? 70 : 50;
+        fov_px = __na_mul((s32)sw, (pct << 10)) >> 6;   /* sw * pct / 100, Q16安全 */
+        fov_px = (s32)(((s64)sw * pct) / 100);
+        fov_px2 = (s32)(((s64)fov_px * fov_px) >> 16);
+    }
     swq = (s32)sw << 16; shq = (s32)sh << 16;
     halfw = __na_mul(swq, __NA_Q_HALF);
     halfh = __na_mul(shq, __NA_Q_HALF);
+    __na_local_weapon(lw, sizeof(lw));
+    {
+        int snip = __ncfg_get_val(__NC_SNIP) ? 1 : 0;
+        int shot = __ncfg_get_val(__NC_SHOT) ? 1 : 0;
+        int drag = __ncfg_get_val(__NC_DRAG) ? 1 : 0;
+        int clsl = __ncfg_get_val(__NC_CLSL) ? 1 : 0;
+        int any_lock = snip || shot || drag || clsl;
+        int allow = 1;
+        char a[24];
+        __na_ascii_fold(lw, a, sizeof(a));
+        if (any_lock) {
+            allow = 0;
+            if (snip && __na_weapon_is_sniper(lw)) allow = 1;/* 狙+弓弩 */
+            if (shot && __na_weapon_is_shotgun(lw)) allow = 1;/* 喷子 */
+            if (drag && __na_cstr_has(a, "dragon")) allow = 1;/* 追猎龙息弹 */
+            if (clsl && __ncfg_custom_class_match(lw)) allow = 1;/* 类名锁 */
+        }
+        if (!allow) { __na_tgt_valid = 0; return; }
+    }
     for (i = 0; i < cnt; i++) {
-        if (!tg[i].visible) continue;                 /* RED only */
+        if (!tg[i].visible && !cover_hit) continue;   /* 掩体漏打: 允许绿 targets */
+        if (tg[i].offscreen) continue;
+        if (range_m > 0 && tg[i].dist_m > range_m) continue;
+        if (prof->range_m > 0 && tg[i].dist_m > prof->range_m) continue;
         dx = __na_f2q(__na_ldf(&tg[i].bx)) - halfw;
         dy = __na_f2q(__na_ldf(&tg[i].by)) - halfh;
         d = (s64)dx * (s64)dx + (s64)dy * (s64)dy;
+        if (fov_px2 > 0 && d > (s64)fov_px2) continue;
+        if (prof->fov_px > 0) {
+            s64 pf = (s64)prof->fov_px << 16;
+            if (d > pf * pf) continue;
+        }
         if (d < best_d) {
             best_d = d; best = i;
             cx = __na_f2q(__na_ldf(&tg[i].bx));
@@ -857,9 +1562,13 @@ static void __na_pick_aim_target(void)
         vfov = __na_div(__na_mul(hfov, shq), swq);
         dx = cx - halfw;
         dy = cy - halfh;
-        /* pixel_to_angle(): dx->yaw, dy->pitch (dy down positive) */
         __na_new_target(__na_mul(__na_div(dx, swq), hfov),
                         -__na_mul(__na_div(dy, shq), vfov));
+        /* 腰射/开镜自定义平滑+速度写入 humanizer */
+        __na_prof_ease = prof->ease_k;
+        __na_prof_step = prof->max_step;
+        __na_prof_hit  = prof->hit_lo;
+        __na_prof_react= prof->react_ms > 0 ? (u32)prof->react_ms : 60u;
     } else {
         __na_tgt_valid = 0;   /* no visible target -> release lock */
     }
@@ -895,7 +1604,22 @@ static void __na_autodiscover(void)
         return;
     WRITE_ONCE(__na_pid, found_pid);
 
-    base = __na_auto_base(__NA_AUTO_SO);
+    /* identify WHICH game by full package name (comm is truncated), so
+     * nova_draw can load that game's专属 menu. */
+    __na_detect_game();
+
+    /* engine .so differs per game; pick by id, fall back to compile-time
+     * default. Real-machine package/so names are placeholders to calibrate. */
+    {
+        const char *so = __NA_AUTO_SO;
+        switch (READ_ONCE(__na_curgame)) {
+        case __NA_GAME_HOK:  so = "libil2cpp.so"; break;  /* Unity/IL2CPP */
+        case __NA_GAME_DFM:  so = "libUE5.so";    break;  /* UE5 */
+        case __NA_GAME_VCT:  so = "libUE4.so";    break;  /* 待真机确认 */
+        default:             so = __NA_AUTO_SO;   break;  /* PUBG: libUE4.so */
+        }
+        base = __na_auto_base(so);
+    }
     if (base)
         WRITE_ONCE(__na_off.module_base, base);
 }
@@ -922,6 +1646,7 @@ static void __na_tick(void)
         if (!alive) {
             WRITE_ONCE(__na_pid, 0);
             WRITE_ONCE(__na_off.module_base, 0);
+            WRITE_ONCE(__na_curgame, __NA_GAME_NONE);
             __na_clear();
         }
     }
@@ -935,18 +1660,70 @@ static void __na_tick(void)
             __na_disc_cd--;
         }
     }
+    /* 开游戏自动初始化: 绑定后首次同步配置中心到自瞄/压枪/共享雷达 */
+    if (READ_ONCE(__na_pid) && __ncfg_auto_init)
+        __ncfg_auto_init();
+    /* 菜单调完的腰射/开镜参数实时同步到 humanizer (即使未重新选目标) */
+    if (__ncfg_aim_prof) {
+        struct nova_aim_profile *p = __ncfg_aim_prof(__ncfg_get_val(__NC_SCOPE) ? 1 : 0);
+        __na_prof_ease = p->ease_k;
+        __na_prof_step = p->max_step;
+        __na_prof_hit  = p->hit_lo;
+        __na_prof_react = p->react_ms > 0 ? (u32)p->react_ms : 60u;
+    }
 
-    if (__na_scan_cd == 0) {
+    /* 巡查预警判据 (cfg86): 仅基于本驱动自身扫描帧间隔的只读统计,
+     * 连续多帧间隔异常(极短/极长)时置预警位; 不读取反作弊进程/不写游戏内存. */
+    if (__ncfg_get_val(__NC_PATROL)) {
+        unsigned long now = jiffies;
+        if (__na_patrol_last) {
+            unsigned long dt = now - __na_patrol_last;
+            if (dt <= 1) {
+                __na_patrol_flags |= 1u;
+                __na_patrol_ticks++;
+            } else if (dt > HZ) {
+                __na_patrol_flags |= 2u;
+                __na_patrol_ticks++;
+            } else {
+                __na_patrol_ticks = 0;
+                __na_patrol_flags = 0;
+            }
+            WRITE_ONCE(__na_patrol_alert,
+                       (__na_patrol_ticks >= 6 && __na_patrol_flags) ? 1u : 0u);
+        }
+        __na_patrol_last = now;
+    } else {
+        WRITE_ONCE(__na_patrol_alert, 0);
+        __na_patrol_last = 0;
+        __na_patrol_ticks = 0;
+        __na_patrol_flags = 0;
+    }
+
+    /* 突发-静默节律: 不按固定 20Hz, 而是随机进入 burst(密集读几帧) 或
+     * quiet(突然停几帧), 打破内核态时序边信道能抓到的周期性. 静默期仍让
+     * scan_cd 递减, 只是跳过实际内存读; 目标缓存保留, 自瞄/ESP 不闪断. */
+    if (__na_quiet_left) {
+        __na_quiet_left--;
+    } else if (__na_scan_cd == 0) {
         __na_scan_targets();
         __na_pick_aim_target();
         __na_scan_cd = (__NA_SCAN_EVERY - 1) + (__na_rand() % 3); /* 2..4 tick 随机 */
+        /* 每次读完, 按概率转入新节律:
+         *   ~1/8 进入 quiet 1..3 帧 (短暂静默)
+         *   ~1/6 进入 burst: 下一帧 scan_cd 归零(连续读) */
+        if ((__na_rand() & 0x7) == 0)
+            __na_quiet_left = 1 + (__na_rand() % 3);
+        else if ((__na_rand() % 6) == 0)
+            __na_scan_cd = 0;
     } else {
         __na_scan_cd--;
     }
-    if (__na_tgt_valid)
+    __na_moba_vel_tick();     /* MOBA 落点预判速度估计 (只读快照一阶差分) */
+    if (__na_aim_en && __na_tgt_valid)
         __na_human_update(__na_tgt_yaw - __na_cur_yaw,
                           __na_tgt_pitch - __na_cur_pitch, &ay, &ap);
-    WRITE_ONCE(__na_aim_active, (__na_tgt_valid && __na_hit_ok) ? 1u : 0u);
+    WRITE_ONCE(__na_aim_active,
+               (__na_aim_en && __na_tgt_valid && __na_hit_ok) ? 1u : 0u);
 
     if (__na_recoil_en) {
         c = __na_use_custom ? &__na_custom : __na_curve_get(__na_weapon_id);

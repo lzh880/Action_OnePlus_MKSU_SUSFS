@@ -370,17 +370,6 @@ u32             __na_patrol_alert;   /* 供 nova_draw 只读显示 */
 static unsigned long __na_patrol_last;
 
 /* ---- 只读字符串匹配辅助 (武器图标/超体职业/自定义类名) ---- */
-static int __na_casecmp(const char *a, const char *b)
-{
-    while (*a && *b) {
-        int x = (int)(u8)*a, y = (int)(u8)*b;
-        if (x >= 'A' && x <= 'Z') x += 32;
-        if (y >= 'A' && y <= 'Z') y += 32;
-        if (x != y) return 0;
-        a++; b++;
-    }
-    return *a == 0 && *b == 0;
-}
 static int __na_cstr_has(const char *hay, const char *needle)
 {
     if (!hay || !needle || !needle[0]) return 0;
@@ -1709,17 +1698,20 @@ static void __na_tick(void)
      * scan_cd 递减, 只是跳过实际内存读; 目标缓存保留, 自瞄/ESP 不闪断. */
     if (__na_quiet_left) {
         __na_quiet_left--;
-    } else if (__na_scan_cd == 0) {
+    } else if (__na_scan_cd == 0 || __na_burst_left) {
+        /* burst 期绕过 scan_cd 连续读, 静默期完全跳过, 无固定周期 */
+        if (__na_burst_left)
+            __na_burst_left--;
         __na_scan_targets();
         __na_pick_aim_target();
         __na_scan_cd = (__NA_SCAN_EVERY - 1) + (__na_rand() % 3); /* 2..4 tick 随机 */
         /* 每次读完, 按概率转入新节律:
          *   ~1/8 进入 quiet 1..3 帧 (短暂静默)
-         *   ~1/6 进入 burst: 下一帧 scan_cd 归零(连续读) */
+         *   ~1/6 进入 burst 1..2 帧 (连续密集读) */
         if ((__na_rand() & 0x7) == 0)
             __na_quiet_left = 1 + (__na_rand() % 3);
         else if ((__na_rand() % 6) == 0)
-            __na_scan_cd = 0;
+            __na_burst_left = 1 + (__na_rand() % 2);
     } else {
         __na_scan_cd--;
     }

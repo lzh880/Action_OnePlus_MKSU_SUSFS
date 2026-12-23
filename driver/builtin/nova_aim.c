@@ -89,9 +89,13 @@
 #include <linux/rcupdate.h>    /* rcu_read_lock/unlock */
 #include <linux/file.h>        /* f_path / dentry access for VMA scan */
 #define __NA_MMAP_RDLOCK(mm) mmap_read_lock(mm)
+#define __NA_FOR_EACH_VMA(mm, vma) \
+    for (vma = find_vma((mm), 0); vma; vma = find_vma((mm), vma->vm_end))
 #define __NA_MMAP_UNLOCK(mm) mmap_read_unlock(mm)
 #else
 #define __NA_MMAP_RDLOCK(mm) down_read(&(mm)->mmap_sem)
+#define __NA_FOR_EACH_VMA(mm, vma) \
+    for (vma = (mm)->mmap; vma; vma = vma->vm_next)
 #define __NA_MMAP_UNLOCK(mm) up_read(&(mm)->mmap_sem)
 #endif
 
@@ -626,7 +630,7 @@ int __na_moba_snap(int *x, int *y)
     int cnt = 0, i, found = 0;
     s64 best = ((s64)1 << 60);
     struct nova_target *tg;
-    s32 bx, by, dx, dy, best_x = 0, best_y = 0, best_vx = 0, best_vy = 0;
+    s32 bx, by, dx, dy, best_x = 0, best_y = 0;
     int best_i = -1;
 
     if (!x || !y || !READ_ONCE(__na_moba_aim_en))
@@ -958,7 +962,7 @@ static unsigned long __na_auto_base(const char *soname)
     if (!mm) return 0;
 
     __NA_MMAP_RDLOCK(mm);
-    for (vma = mm->mmap; vma; vma = vma->vm_next) {
+    __NA_FOR_EACH_VMA(mm, vma) {
         struct file *f = vma->vm_file;
         const char *name;
         if (!f || !f->f_path.dentry)
@@ -1006,7 +1010,8 @@ static void __na_detect_game(void)
         goto out;
 
     __NA_MMAP_RDLOCK(mm);
-    for (vma = mm->mmap; vma && id == __NA_GAME_NONE; vma = vma->vm_next) {
+    __NA_FOR_EACH_VMA(mm, vma) {
+        if (id != __NA_GAME_NONE) break;
         struct file *f = vma->vm_file;
         char *s;
         if (!f)
@@ -1661,10 +1666,10 @@ static void __na_tick(void)
         }
     }
     /* 开游戏自动初始化: 绑定后首次同步配置中心到自瞄/压枪/共享雷达 */
-    if (READ_ONCE(__na_pid) && __ncfg_auto_init)
+    if (READ_ONCE(__na_pid))
         __ncfg_auto_init();
     /* 菜单调完的腰射/开镜参数实时同步到 humanizer (即使未重新选目标) */
-    if (__ncfg_aim_prof) {
+    {
         struct nova_aim_profile *p = __ncfg_aim_prof(__ncfg_get_val(__NC_SCOPE) ? 1 : 0);
         __na_prof_ease = p->ease_k;
         __na_prof_step = p->max_step;

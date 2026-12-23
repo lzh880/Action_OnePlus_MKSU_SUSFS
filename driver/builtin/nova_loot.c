@@ -76,7 +76,7 @@ int __na_lc_should_draw(u32 item_id, u32 category)
     case NOVA_LC_AIRDROP:
         return __zq_cfg_get(__NC_AIRD) ? 1 : 0;
     case NOVA_LC_BOX:
-        return __zq_cfg_get(__NC_BOX) ? 1 : 0;
+        return __zq_cfg_get(__NC_BOXIT) ? 1 : 0;
     case NOVA_LC_GOLD:
         return __zq_cfg_get(__NC_GOLD) ? 1 : 0;
     case NOVA_LC_FLARE:

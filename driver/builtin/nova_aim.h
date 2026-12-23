@@ -13,10 +13,11 @@
  *   GET_STATUS   _IOR('A',4,struct nova_aim_status)    = 0x801C4104 (28)
  *   CLEAR        _IO ('A',5)                           = 0x00004105
  *   SET_PID      _IOW('A',6,int)                       = 0x40044106 (4)
- *   SET_OFFSET   _IOW('A',7,struct nova_aim_offsets)   = 0x40D84107 (216)
+ *   SET_OFFSET   _IOW('A',7,struct nova_aim_offsets)   = 0x41584107 (344)
  *   SET_RAY      _IOW('A',8,struct nova_aim_ray)       = 0x40084108 (8)
  *   GET_TARGET   _IOR('A',9,struct nova_aim_target_req)= 0x80984109 (152)
  *   SET_FB       _IOW('A',10,struct nova_aim_fb)       = 0x4008410A (8)
+ *   struct nova_aim_offsets size = 344 (24 + 20*8 + 16*4 + 16*8)
  *
  * Device node: /dev/nova_aim  (misc char device, mode 0666)
  *
@@ -39,6 +40,7 @@
 #endif
 
 #include "nova_target.h"
+#include "nova_loot.h"
 
 #define NOVA_AIM_MAGIC   'A'
 #define NOVA_AIM_DEV     "/dev/nova_aim"
@@ -89,6 +91,8 @@ struct nova_aim_offsets {
     uint32_t screen_h;
     float    hfov_deg;     /* horizontal FOV, degrees */
     uint32_t reserved;
+    /* 20 个 u64 从第 24 字节开始自然 8B 对齐; bone_idx 之后 3×u32 + 4B padding
+     * 接 11 个 u64, 总 sizeof = 344. 与 ConfigRepo.kt 逐字节一致. */
     uint64_t module_base;  /* libUE4.so runtime base */
     uint64_t GWorld;       /* absolute addr */
     uint64_t GNames;
@@ -104,11 +108,30 @@ struct nova_aim_offsets {
     uint64_t CameraCachePrivate; /* field offset on PlayerCameraManager */
     uint64_t BoneArray;    /* field offset on skeletal mesh component */
     uint64_t ViewMatrix;   /* absolute addr of 16-float MVP matrix, 待实测 */
+    /* VV-style extra field offsets (all 待实测; 0 = skip that field). */
+    uint64_t APawn_Armor;          /* armor/shield field offset (relative) */
+    uint64_t APawn_PlayerState;    /* PlayerState pointer field offset */
+    uint64_t APlayerState_NamePtr; /* FString data ptr offset in PlayerState */
+    uint64_t APawn_WeaponNamePtr;  /* current-weapon FString data ptr offset */
+    uint64_t LocalWeaponNamePtr;   /* local player current-weapon FString ptr */
     uint32_t bone_idx[NOVA_BONE_MAX]; /* bone name -> array index, 待实测 */
     uint32_t bone_stride;  /* bytes per bone element, 待实测 */
     uint32_t bone_count;   /* bones to read, 待实测 */
     uint32_t reserved2;
-}; /* sizeof = 216 */
+    /* VV 物资绘制偏移 (全部待真机校准; 0 = 跳过物资扫描, 不伪造坐标). */
+    uint64_t LootActors;           /* 地面 Pickup 数组指针偏移 (相对 ULevel) */
+    uint64_t LootActorsCount;      /* 地面 Pickup 数量偏移 (相对 ULevel) */
+    uint64_t LootItemId;           /* itemId 字段偏移 (相对 Pickup actor) */
+    uint64_t LootClassPtr;         /* UClass 名称指针偏移 (相对 Pickup actor) */
+    uint64_t LootLocation;         /* FVector 世界坐标偏移 (相对 Pickup actor) */
+    /* 追加只读字段偏移 (全部待真机校准; 0 = 跳过, 不伪造数值) */
+    uint64_t APawn_HeadLevel;      /* 头盔等级偏移 */
+    uint64_t APawn_VestLevel;      /* 护甲等级偏移 */
+    uint64_t APawn_ProfId;         /* 超体职业 id 偏移 */
+    uint64_t APawn_Kills;          /* 淘汰数偏移 */
+    uint64_t APawn_Deaths;         /* 死亡数偏移 */
+    uint64_t APawn_ClassPtr;       /* UClass 名称指针偏移 (类名锁/自定义物资) */
+}; /* sizeof = 344 (含 252 处 4B 对齐填充; 20+5+6=31 u64 + 14*4 + 3*4 + 24) */
 
 /* userspace raycast visibility fallback (kernel cannot call in-process
  * Physics.Raycast without injection -> that would violate the hard rule). */

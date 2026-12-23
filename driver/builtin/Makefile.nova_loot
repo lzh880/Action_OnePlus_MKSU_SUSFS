@@ -1,0 +1,2 @@
+# nova_loot - built-in only. Never emit a .ko.
+obj-y += nova_loot.o

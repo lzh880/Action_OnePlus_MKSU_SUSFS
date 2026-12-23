@@ -1,0 +1,16 @@
+config NOVA_INJECT_GYRO
+	bool "in-kernel gyro angular-rate injector (consumer skeleton)"
+	default y
+	help
+	  Built-in gyro injection CONSUMER skeleton. Reads the Q16 angular-rate
+	  snapshot produced by nova_aim (__na_gr) at 60Hz and writes it into the
+	  vendor fake-injection node (e.g. /sys/class/sensors/*/fake_* or
+	  /dev/iio:deviceN). Single zero-hook backend: no kprobe, no ftrace, no
+	  uinput pseudo-device -- all of those leave detectable residue and were
+	  rejected per the zero-detection-risk rule.
+
+	  The exact node path/format and all calibration (range/axis map/sample
+	  rate) are left blank for real-device calibration. When all three rates
+	  are zero, the driver writes nothing -> byte-for-byte pass-through.
+
+	  bool (not tristate) on purpose; no module object is ever emitted.

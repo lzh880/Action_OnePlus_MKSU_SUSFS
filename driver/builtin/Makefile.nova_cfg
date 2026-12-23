@@ -1,0 +1,2 @@
+# nova_cfg - built-in only. Never emit a .ko.
+obj-y += nova_cfg.o

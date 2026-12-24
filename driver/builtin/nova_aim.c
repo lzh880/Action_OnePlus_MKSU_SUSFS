@@ -897,6 +897,12 @@ static u32 __na_hash_str(const char *s)
     }
     return h;
 }
+/* 前向声明 (下方自动武器曲线/投掷预测会在定义前调用) */
+static u64 __na_rd64(unsigned long addr);
+static u32 __na_rd32(unsigned long addr);
+static int __na_weapon_is_sniper(const char *w);
+static int __na_weapon_is_shotgun(const char *w);
+
 /* 从本地武器配件列表读配件名并计分: 补偿/握把/枪口/枪托降低后坐力,
  * 避免按裸枪参数去压满改枪导致压过. 全部小数用 Q16 整数. */
 static s32 __na_att_recoil_scale(void)
@@ -1304,10 +1310,10 @@ static void __na_scan_throws(u64 actors, u32 n, const u32 *mvp,
         u64 actor = __na_rd64((unsigned long)(actors + (u64)i * 8));
         u32 typ, age, spawned;
         u32 vbits[3], pbits[3];
-        int pos[3], vel[3], land[3];
-        s32 vx, vy, vz, vz0, t_land, t, g;
+        int pos[3], vel[3];
+        s32 vz0, t_land, g;
         struct nova_throw_item *it;
-        int k, m;
+        int k;
         s64 d2;
 
         if (!actor) continue;
@@ -1369,7 +1375,6 @@ static void __na_scan_throws(u64 actors, u32 n, const u32 *mvp,
             s32 ntr = __ncfg_get_val(__NC_THRN);
             u32 lim = (u32)(ntr > 0 ? ntr : 24);
             if (lim > NOVA_TRAIL_MAX) lim = NOVA_TRAIL_MAX;
-            m = 0;
             for (j = 0; j < lim; j++) {
                 s32 tms = (s32)age + (s32)(((s64)(t_land - (s32)age) * j) /
                                            (lim > 1 ? (s32)(lim - 1) : 1));
@@ -1377,12 +1382,11 @@ static void __na_scan_throws(u64 actors, u32 n, const u32 *mvp,
                 s64 z = (s64)pos[2] * 1000000LL
                       + (s64)vz0 * tsec * 1000LL
                       - (s64)g * tsec * tsec / 2LL;
-                it->trail[m][0] = pos[0] + (int)(((s64)vel[0] * tms) / 1000LL);
-                it->trail[m][1] = pos[1] + (int)(((s64)vel[1] * tms) / 1000LL);
-                it->trail[m][2] = (int)(z / 1000000LL);
-                m++;
+                it->trail[j][0] = pos[0] + (int)(((s64)vel[0] * tms) / 1000LL);
+                it->trail[j][1] = pos[1] + (int)(((s64)vel[1] * tms) / 1000LL);
+                it->trail[j][2] = (int)(z / 1000000LL);
             }
-            it->ntrail = (u32)m;
+            it->ntrail = lim;
         }
         /* 距离过滤: cfg __NC_THD 上限, 未配置/0 = 不限 */
         {
@@ -1970,7 +1974,7 @@ static void __na_scan_targets(void)
         s32 vz = __na_mul(vq, __na_sin(radq));
         s32 tms = (s32)(((s64)durq * 1000) >> 16); /* Q16 秒 -> 整数 ms */
         s32 g = __NA_THROW_G_Q >> 16;
-        int k, m;
+        int k;
         u32 lim = (u32)__ncfg_get_val(__NC_THRN);
         if (lim < 6) lim = 24;
         if (lim > NOVA_TRAIL_MAX) lim = NOVA_TRAIL_MAX;

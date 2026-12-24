@@ -112,6 +112,42 @@ struct nova_world_snap {
     u32 n;
     struct nova_world_enemy e[NOVA_WORLD_ENEMY_MAX];
 };
+struct nova_island_snap {
+    u32 vis_n, vis_human, vis_bot, total_human, total_bot, unknown;
+};
+#define NOVA_THROW_MAX      8
+#define NOVA_TRAIL_MAX      32
+#define NOVA_THROW_GRENADE  1
+#define NOVA_THROW_SMOKE    2
+#define NOVA_THROW_FIRE     3
+#define NOVA_THROW_THERMITE 4
+struct nova_throw_item {
+    u32 kind, age_ms, ttl_ms, ntrail;
+    int pos[3], landing[3];
+    int trail[NOVA_TRAIL_MAX][3];
+};
+struct nova_throw_snap {
+    u32 n, reserved;
+    struct nova_throw_item item[NOVA_THROW_MAX];
+};
+#define NOVA_PIN_MAX     8
+#define NOVA_PIN_GRENADE 1
+#define NOVA_PIN_SMOKE   2
+#define NOVA_PIN_FIRE    3
+#define NOVA_PIN_THERM   4
+#define NOVA_PIN_FLASH   5
+#define NOVA_PIN_STUN    6
+struct nova_pin_item {
+    int state;
+    u32 kind, cook_ms, fuse_ms;
+    int slot, dist_m;
+    float bx, by;
+};
+struct nova_pin_snap {
+    u32 n, reserved;
+    struct nova_pin_item item[NOVA_PIN_MAX];
+};
+extern const u32 *__na_get_mvp(void);
 #endif
 
 /* CJK font header is generated into driver/builtin and copied by the inject
@@ -122,6 +158,14 @@ struct nova_world_snap {
 extern struct nova_target *__na_gt(int *out_count)
     __attribute__((weak));
 extern struct nova_world_snap *__na_get_world_snap(void)
+    __attribute__((weak));
+extern struct nova_island_snap *__na_get_island_snap(void)
+    __attribute__((weak));
+extern struct nova_throw_snap *__na_get_throw_snap(void)
+    __attribute__((weak));
+extern struct nova_pin_snap *__na_get_pin_snap(void)
+    __attribute__((weak));
+extern const u32 *__na_get_mvp(void)
     __attribute__((weak));
 
 /* mirror of nova_net_peer when nova_net.h is absent (kept in sync) */
@@ -185,6 +229,9 @@ extern void __ni_qscope_tap(int x, int y, int hold_ms)
     __attribute__((weak));
 /* VV 物资逐项单选位图 (nova_loot.c, 独立 TU; weak 以兼容精简构建) */
 extern struct nova_loot_snap *__na_get_loot_snap(void) __attribute__((weak));
+extern struct nova_vehicle_snap *__na_get_vehicle_snap(void) __attribute__((weak));
+extern struct nova_zone_snap    *__na_get_zone_snap(void) __attribute__((weak));
+extern struct nova_extra_snap   *__na_get_extra_snap(void) __attribute__((weak));
 extern int  __na_lc_should_draw(u32 item_id, u32 category) __attribute__((weak));
 extern void __na_lc_att_toggle(u32 idx) __attribute__((weak));
 extern void __na_lc_ammo_toggle(u32 idx) __attribute__((weak));
@@ -204,22 +251,44 @@ static void __zq_put_pixel(struct iosys_map *map, const struct drm_framebuffer *
                            u32 x, u32 y, u32 word);
 static void __zq_circle(struct iosys_map *map, const struct drm_framebuffer *fb,
                         u32 cx, u32 cy, u32 r, u32 word);
+static void __zq_line(struct iosys_map *map, const struct drm_framebuffer *fb,
+                      u32 x0, u32 y0, u32 x1, u32 y1, u32 word, u32 t);
+static void __zq_radar_ring(struct iosys_map *map, const struct drm_framebuffer *fb,
+                            u32 cx, u32 cy, u32 r, u32 word);
+static void __zq_q16(struct iosys_map *map, const struct drm_framebuffer *fb,
+                     u32 x, u32 y, s32 q, u32 word, u32 scale);
+static void __zq_cstr(struct iosys_map *map, const struct drm_framebuffer *fb,
+                      u32 x, u32 y, const char *s, u32 word);
 static void __zq_draw_text(struct iosys_map *map, const struct drm_framebuffer *fb,
                            u32 x, u32 y, const u8 *s, u32 n, u32 word, u32 scale);
 static void __zq_num(struct iosys_map *map, const struct drm_framebuffer *fb,
                      u32 x, u32 y, s32 num, u32 word, u32 scale);
 static void __zq_do_exit(void);
 static void __zq_rearm(void);
+static void __zq_rl_geom(struct iosys_map *map, const struct drm_framebuffer *fb);
 
 /* 配件/子弹逐项单选子页: 子页用独立状态位, 不占用 __zq_page tab 槽 */
-#define __ZQ_SUB_NONE  0
-#define __ZQ_SUB_ATT   1     /* 配件逐项单选 (39 项) */
-#define __ZQ_SUB_AMMO  2     /* 子弹逐项单选 (7 项) */
+#define __ZQ_SUB_NONE  0     /* 主菜单 */
+/* 1..11 = 分组子界面 (group id + 1); 100 = 配件逐项勾选; 101 = 子弹逐项勾选 */
+#define __ZQ_SUB_ATT   100
+#define __ZQ_SUB_AMMO  101
+#define __ZQ_SUB_GRP(n) ((n) + 1)
+#define __ZQ_SUB_IS_GRP(n) ((n) >= 1 && (n) <= 11)
 static u32 __zq_sub;
 static u32 __zq_sub_scroll;
+static void __zq_box(struct iosys_map *map, const struct drm_framebuffer *fb,
+                     u32 x, u32 y, u32 w, u32 h, u32 word, u32 fill);
+static void __zq_draw_menu_label(struct iosys_map *map, const struct drm_framebuffer *fb,
+                                 u32 x, u32 y, const char *s, u32 word);
 static void __zq_loot_paint_sub(struct iosys_map *map,
                                 const struct drm_framebuffer *fb, u32 fourcc);
+static const struct nova_loot_entry *__zq_sub_entry(u32 sub, u32 idx);
+static u32 __zq_sub_max_scroll(u32 sub);
+static int __zq_sub_selected(u32 sub, u32 idx);
 static bool __zq_loot_touch_sub(int x, int y, int dy);
+static void __zq_paint_group_sub(struct iosys_map *map,
+                                 const struct drm_framebuffer *fb, u32 fourcc);
+static bool __zq_touch_group_sub(int x, int y, int dy);
 
 /* 14-point human skeleton, 15 edges (indices into bones[]):
  * 0 head 1 neck 2 L-shoulder 3 L-elbow 4 L-wrist 5 R-shoulder
@@ -404,21 +473,21 @@ static void __zq_cfg_set(u32 id, s32 v)
 /* ------------------------------------------------------------------ */
 #define __ZQ_PANEL_X    16
 #define __ZQ_PANEL_Y    16
-#define __ZQ_PANEL_W    360
-#define __ZQ_PANEL_H    244
+#define __ZQ_PANEL_W    344
+#define __ZQ_PANEL_H    236
 
 #define __ZQ_TAB_H      22
 #define __ZQ_VTABS      3
 /* total rows per page (filled rows + EMPTY RESERVED rows, swipe to see) */
-static const u8 __zq_page_rows[__ZQ_VTABS] = { 12, 8, 13 };
+static const u8 __zq_page_rows[__ZQ_VTABS] = { 14, 8, 17 };
 static u32 __zq_page;                 /* current tab index */
 static u32 __zq_scroll;               /* row offset of visible window */
 
 #define __ZQ_VISIBLE_ROWS 6
 #define __ZQ_COLS         4
-#define __ZQ_CELL_W       84
+#define __ZQ_CELL_W       78
 #define __ZQ_CELL_GAP     4
-#define __ZQ_ROW_H        34
+#define __ZQ_ROW_H        30
 #define __ZQ_GRID_X       (__ZQ_PANEL_X + 6)
 #define __ZQ_GRID_Y       (__ZQ_PANEL_Y + __ZQ_TAB_H + 8)
 
@@ -426,6 +495,10 @@ enum __ZQ_WIDGET_KIND {
     __ZQ_W_TOGGLE = 0,   /* tap -> value = !value */
     __ZQ_W_PLUS,         /* tap -> value++ */
     __ZQ_W_MINUS,        /* tap -> value-- */
+    __ZQ_W_GROUP,        /* tap -> 弹出分组子界面 (grp_id = cfg_id 字段) */
+    __ZQ_W_SLIDER,       /* 拖/点调数值, 显示中文名 + 当前值 (cfg_id 为真实配置键) */
+    __ZQ_W_SUBATT,       /* 配件单独绘制: 开关 + 弹出全配件勾选页 */
+    __ZQ_W_SUBAMMO,      /* 子弹单独绘制: 开关 + 弹出全子弹勾选页 */
 };
 
 /* 四套游戏专属菜单. nova_aim.c 的 __na_game_id() 决定按哪一套渲染/响应.
@@ -437,11 +510,11 @@ enum __ZQ_WIDGET_KIND {
  * gid<=0(未识别/aim缺席) 默认回落到 1 (和平), 保证面板永远可用. */
 struct __zq_widget {
     u32 kind;            /* enum __ZQ_WIDGET_KIND */
-    u32 cfg_id;          /* config entry; every id here has a real consumer */
-    u8  page;            /* which tab */
+    u32 cfg_id;          /* config entry / group id */
+    u8  page;            /* tab (主菜单) 或子界面内行号由 row/col 决定 */
     u8  row;             /* absolute grid row (scrollable) */
     u8  col;             /* grid column */
-    char label[8];       /* short ASCII label drawn on the cell */
+    char label[24];      /* 中文全名 (UTF-8, 可拖动数值显示名) */
 };
 
 /* ---- 菜单 1: 和平精英 (UE4) —— 全功能菜单 (VV 移植 + 追加项) ----
@@ -450,106 +523,150 @@ struct __zq_widget {
  * page 1 AIM (8行x4) : 自瞄/压枪/开镜判定 + 腰射&开镜独立参数 + 狙弩/喷子/龙息弹/类名锁
  * page 2 RDR (12行x4): 共享雷达/本地雷达/半径/数据源 + 自动保存/自动初始化
  * 所有数值由 nova_cfg.c 统一持久化 (自动保存/自动读取/自动初始化). */
-static const char *const __zq_tabs_pubg[__ZQ_VTABS] = { "ESP", "AIM", "RDR" };
+static const char *const __zq_tabs_pubg[__ZQ_VTABS] = { "绘制", "自瞄", "雷达" };
 static struct __zq_widget __zq_widgets_pubg[] = {
-    /* ESP row0 */
-    { __ZQ_W_TOGGLE, 1,  0, 0, 0, "BONE"  },
-    { __ZQ_W_TOGGLE, 2,  0, 0, 1, "BOX"   },
-    { __ZQ_W_TOGGLE, 3,  0, 0, 2, "HP"    },
-    { __ZQ_W_TOGGLE, 11, 0, 0, 3, "CROSS" },
-    /* ESP row1 */
-    { __ZQ_W_TOGGLE, 6,  0, 1, 0, "NAME"  },
-    { __ZQ_W_TOGGLE, 7,  0, 1, 1, "DIST"  },
-    { __ZQ_W_TOGGLE, 8,  0, 1, 2, "ARMOR" },
-    { __ZQ_W_TOGGLE, 9,  0, 1, 3, "WPN"   },
-    /* ESP row2: 掩体 + 背敌 */
-    { __ZQ_W_TOGGLE, 10, 0, 2, 0, "TEAM"  },
-    { __ZQ_W_TOGGLE, 45, 0, 2, 1, "COVC"  },
-    { __ZQ_W_TOGGLE, 46, 0, 2, 2, "COVH"  },
-    { __ZQ_W_TOGGLE, 47, 0, 2, 3, "BACK"  },
-    /* ESP row3: 头甲/超体职业/武器图/队伍分组 */
-    { __ZQ_W_TOGGLE, 79, 0, 3, 0, "HHEAD" },
-    { __ZQ_W_TOGGLE, 80, 0, 3, 1, "HVEST" },
-    { __ZQ_W_TOGGLE, 81, 0, 3, 2, "PROF"  },
-    { __ZQ_W_TOGGLE, 82, 0, 3, 3, "WIMG"  },
-    /* ESP row4: 队伍/KD/淘汰王/巡查预警 */
-    { __ZQ_W_TOGGLE, 83, 0, 4, 0, "TEAMG" },
-    { __ZQ_W_TOGGLE, 84, 0, 4, 1, "KD"    },
-    { __ZQ_W_TOGGLE, 85, 0, 4, 2, "KING"  },
-    { __ZQ_W_TOGGLE, 86, 0, 4, 3, "PATROL"},
-    /* ESP row5: 背敌大小/距离 + 可见/掩体颜色 */
-    { __ZQ_W_PLUS,   48, 0, 5, 0, "BKSZ+" },
-    { __ZQ_W_MINUS,  48, 0, 5, 1, "BKSZ-" },
-    { __ZQ_W_PLUS,   50, 0, 5, 2, "VCOL+" },
-    { __ZQ_W_PLUS,   51, 0, 5, 3, "CCOL+" },
-    /* ESP row6: 背敌色 + 物资文字/距离/颜色 */
-    { __ZQ_W_PLUS,   52, 0, 6, 0, "BCOL+" },
-    { __ZQ_W_PLUS,   59, 0, 6, 1, "TXTZ+" },
-    { __ZQ_W_PLUS,   60, 0, 6, 2, "LSTD+" },
-    { __ZQ_W_PLUS,   61, 0, 6, 3, "LCOL+" },
-    /* ESP row7: 物资总开关 + 空投/盒子/金叉 */
-    { __ZQ_W_TOGGLE, 40, 0, 7, 0, "LOOT"  },
-    { __ZQ_W_TOGGLE, 53, 0, 7, 1, "AIRD"  },
-    { __ZQ_W_TOGGLE, 54, 0, 7, 2, "BOXIT" },
-    { __ZQ_W_TOGGLE, 55, 0, 7, 3, "GOLD"  },
-    /* ESP row8: 信号枪/召唤信号枪/自定义物资/自定义编辑 */
-    { __ZQ_W_TOGGLE, 56, 0, 8, 0, "FLAR"  },
-    { __ZQ_W_TOGGLE, 57, 0, 8, 1, "SFLR"  },
-    { __ZQ_W_TOGGLE, 58, 0, 8, 2, "CSTM"  },
-    { __ZQ_W_TOGGLE, 62, 0, 8, 3, "LLOAD" },
-    /* ESP row9: 配件/子弹逐项单选 */
-    { __ZQ_W_TOGGLE, 41, 0, 9, 0, "ATT"   },
-    { __ZQ_W_TOGGLE, 42, 0, 9, 1, "AMMO"  },
-    /* AIM row0 */
-    { __ZQ_W_TOGGLE, 12, 1, 0, 0, "AIM"   },
-    { __ZQ_W_TOGGLE, 13, 1, 0, 1, "REC"   },
-    { __ZQ_W_TOGGLE, 76, 1, 0, 2, "SCOPE" },
-    { __ZQ_W_TOGGLE, 77, 1, 0, 3, "ASAVE" },
-    /* AIM row1: 腰射 平滑/速度 */
-    { __ZQ_W_PLUS,   64, 1, 1, 0, "HSML+" },
-    { __ZQ_W_MINUS,  64, 1, 1, 1, "HSML-" },
-    { __ZQ_W_PLUS,   65, 1, 1, 2, "HSPD+" },
-    { __ZQ_W_MINUS,  65, 1, 1, 3, "HSPD-" },
-    /* AIM row2: 腰射 范围/距离 */
-    { __ZQ_W_PLUS,   66, 1, 2, 0, "HRNG+" },
-    { __ZQ_W_MINUS,  66, 1, 2, 1, "HRNG-" },
-    { __ZQ_W_PLUS,   67, 1, 2, 2, "HDST+" },
-    { __ZQ_W_MINUS,  67, 1, 2, 3, "HDST-" },
-    /* AIM row3: 开镜 平滑/速度 */
-    { __ZQ_W_PLUS,   68, 1, 3, 0, "SSML+" },
-    { __ZQ_W_MINUS,  68, 1, 3, 1, "SSML-" },
-    { __ZQ_W_PLUS,   69, 1, 3, 2, "SSPD+" },
-    { __ZQ_W_MINUS,  69, 1, 3, 3, "SSPD-" },
-    /* AIM row4: 开镜 范围/距离 */
-    { __ZQ_W_PLUS,   70, 1, 4, 0, "SRNG+" },
-    { __ZQ_W_MINUS,  70, 1, 4, 1, "SRNG-" },
-    { __ZQ_W_PLUS,   71, 1, 4, 2, "SDST+" },
-    { __ZQ_W_MINUS,  71, 1, 4, 3, "SDST-" },
-    /* AIM row5: 枪类锁/类名锁 */
-    { __ZQ_W_TOGGLE, 72, 1, 5, 0, "SNIP"  },
-    { __ZQ_W_TOGGLE, 73, 1, 5, 1, "SHOT"  },
-    { __ZQ_W_TOGGLE, 74, 1, 5, 2, "DRAG"  },
-    { __ZQ_W_TOGGLE, 75, 1, 5, 3, "CLSL"  },
-    /* AIM row6: 类名加载 + 自动初始化 */
-    { __ZQ_W_TOGGLE, 63, 1, 6, 0, "KLOAD" },
-    { __ZQ_W_TOGGLE, 78, 1, 6, 1, "AINIT" },
-    /* RDR row0: 共享雷达 + 本地雷达 + 半径 */
-    { __ZQ_W_TOGGLE, 5,  2, 0, 0, "SHARE" },
-    { __ZQ_W_TOGGLE, 14, 2, 0, 1, "LOCAL" },
-    { __ZQ_W_PLUS,   88, 2, 0, 2, "RNG+"  },
-    { __ZQ_W_MINUS,  88, 2, 0, 3, "RNG-"  },
-    /* RDR row1: 数据源 + 自动保存/自动初始化 */
-    { __ZQ_W_TOGGLE, 89, 2, 1, 0, "SRC"   },
-    { __ZQ_W_TOGGLE, 77, 2, 1, 1, "ASAVE" },
-    { __ZQ_W_TOGGLE, 78, 2, 1, 2, "AINIT" },
-    /* RDR row2: 喷子开火自动闪镜 (两个自定义触摸区: 开镜键 + 开火键) */
-    { __ZQ_W_TOGGLE, 90, 2, 2, 0, "QSC"   },  /* 闪镜总开关 */
-    { __ZQ_W_TOGGLE, 91, 2, 2, 1, "QSB"   },  /* 抓/微调 开镜键坐标 */
-    { __ZQ_W_TOGGLE, 95, 2, 2, 2, "QFB"   },  /* 抓/微调 开火键坐标 */
-    { __ZQ_W_TOGGLE, 98, 2, 2, 3, "QSV"   },  /* 触摸区域可视化 */
-    /* RDR row3: 闪镜按住时长 */
-    { __ZQ_W_PLUS,   94, 2, 3, 0, "QSD+"  },
-    { __ZQ_W_MINUS,  94, 2, 3, 1, "QSD-"  },
+    /* 主界面: 点功能名称弹出子界面 (绘制 / 自瞄 / 雷达 三大类) */
+    { __ZQ_W_GROUP, 0, 0, 0, 0, 0, "人物绘制" },
+    { __ZQ_W_GROUP, 1, 0, 0, 1, 0, "物资绘制" },
+    { __ZQ_W_GROUP, 2, 0, 0, 2, 0, "掐雷预警" },
+    { __ZQ_W_GROUP, 3, 0, 0, 3, 0, "投掷预测" },
+    { __ZQ_W_GROUP, 4, 0, 0, 4, 0, "灵动岛" },
+    { __ZQ_W_GROUP, 5, 0, 1, 0, 0, "自瞄总控" },
+    { __ZQ_W_GROUP, 6, 0, 1, 1, 0, "腰射参数" },
+    { __ZQ_W_GROUP, 7, 0, 1, 2, 0, "开镜参数" },
+    { __ZQ_W_GROUP, 8, 0, 1, 3, 0, "陀螺仪" },
+    { __ZQ_W_GROUP, 9, 0, 1, 4, 0, "喷子闪镜" },
+    { __ZQ_W_GROUP, 10, 0, 2, 0, 0, "雷达" },
+    /* ---- 子界面 0: 人物绘制 ---- */
+    { __ZQ_W_TOGGLE, 1, 0, 16, 0, 0, "骨骼" },
+    { __ZQ_W_TOGGLE, 2, 0, 16, 0, 1, "方框" },
+    { __ZQ_W_TOGGLE, 3, 0, 16, 0, 2, "血量" },
+    { __ZQ_W_TOGGLE, 6, 0, 16, 0, 3, "名字" },
+    { __ZQ_W_TOGGLE, 7, 0, 16, 1, 0, "距离" },
+    { __ZQ_W_TOGGLE, 8, 0, 16, 1, 1, "护甲" },
+    { __ZQ_W_TOGGLE, 9, 0, 16, 1, 2, "手持武器" },
+    { __ZQ_W_TOGGLE, 10, 0, 16, 1, 3, "队伍ID" },
+    { __ZQ_W_TOGGLE, 11, 0, 16, 2, 0, "准星" },
+    { __ZQ_W_TOGGLE, 45, 0, 16, 2, 1, "掩体变色" },
+    { __ZQ_W_TOGGLE, 46, 0, 16, 2, 2, "掩体漏打" },
+    { __ZQ_W_TOGGLE, 47, 0, 16, 2, 3, "背敌箭头" },
+    { __ZQ_W_SLIDER, 48, 0, 16, 3, 0, "背敌箭头大小" },
+    { __ZQ_W_SLIDER, 49, 0, 16, 3, 1, "背敌距离" },
+    { __ZQ_W_SLIDER, 50, 0, 16, 3, 2, "可见颜色" },
+    { __ZQ_W_SLIDER, 51, 0, 16, 3, 3, "掩体颜色" },
+    { __ZQ_W_SLIDER, 52, 0, 16, 4, 0, "背敌颜色" },
+    { __ZQ_W_TOGGLE, 79, 0, 16, 4, 1, "头盔等级" },
+    { __ZQ_W_TOGGLE, 80, 0, 16, 4, 2, "护甲等级" },
+    { __ZQ_W_TOGGLE, 81, 0, 16, 4, 3, "超体职业" },
+    { __ZQ_W_TOGGLE, 82, 0, 16, 5, 0, "武器图片" },
+    { __ZQ_W_TOGGLE, 83, 0, 16, 5, 1, "队伍分组" },
+    { __ZQ_W_TOGGLE, 84, 0, 16, 5, 2, "KD战绩" },
+    { __ZQ_W_TOGGLE, 85, 0, 16, 5, 3, "淘汰王" },
+    { __ZQ_W_TOGGLE, 86, 0, 16, 6, 0, "巡查预警" },
+    { __ZQ_W_TOGGLE, 134, 0, 16, 6, 1, "出掩体红增强" },
+    /* ---- 子界面 1: 物资绘制 ---- */
+    { __ZQ_W_TOGGLE, 40, 0, 17, 0, 0, "物资总开关" },
+    { __ZQ_W_TOGGLE, 53, 0, 17, 0, 1, "空投" },
+    { __ZQ_W_TOGGLE, 54, 0, 17, 0, 2, "淘汰盒子" },
+    { __ZQ_W_TOGGLE, 55, 0, 17, 0, 3, "金叉" },
+    { __ZQ_W_TOGGLE, 56, 0, 17, 1, 0, "信号枪" },
+    { __ZQ_W_TOGGLE, 57, 0, 17, 1, 1, "召回信号枪" },
+    { __ZQ_W_TOGGLE, 58, 0, 17, 1, 2, "自定义物资" },
+    { __ZQ_W_SLIDER, 59, 0, 17, 1, 3, "物资文字大小" },
+    { __ZQ_W_SLIDER, 60, 0, 17, 2, 0, "物资显示距离" },
+    { __ZQ_W_SLIDER, 61, 0, 17, 2, 1, "物资颜色" },
+    { __ZQ_W_TOGGLE, 62, 0, 17, 2, 2, "编辑自定义物资" },
+    { __ZQ_W_SUBATT, 41, 0, 17, 2, 3, "配件单独绘制" },
+    { __ZQ_W_SUBAMMO, 42, 0, 17, 3, 0, "子弹单独绘制" },
+    { __ZQ_W_TOGGLE, 129, 0, 17, 3, 1, "盒子空投预览" },
+    { __ZQ_W_TOGGLE, 130, 0, 17, 3, 2, "空投打开状态" },
+    { __ZQ_W_TOGGLE, 131, 0, 17, 3, 3, "金叉绘制线" },
+    { __ZQ_W_TOGGLE, 132, 0, 17, 4, 0, "载具绘制" },
+    { __ZQ_W_TOGGLE, 135, 0, 17, 4, 1, "珍贵物资列表" },
+    { __ZQ_W_TOGGLE, 136, 0, 17, 4, 2, "列表固定" },
+    { __ZQ_W_SLIDER, 141, 0, 17, 4, 3, "列表背景深度" },
+    { __ZQ_W_TOGGLE, 142, 0, 17, 5, 0, "屏幕标注" },
+    { __ZQ_W_SLIDER, 143, 0, 17, 5, 1, "列表距离上限" },
+    { __ZQ_W_TOGGLE, 144, 0, 17, 5, 2, "距离调试标尺" },
+    /* ---- 子界面 2: 掐雷预警 ---- */
+    { __ZQ_W_TOGGLE, 145, 0, 18, 0, 0, "掐雷预警" },
+    { __ZQ_W_TOGGLE, 146, 0, 18, 0, 1, "显示动作文字" },
+    { __ZQ_W_SLIDER, 147, 0, 18, 0, 2, "预警距离" },
+    { __ZQ_W_SLIDER, 148, 0, 18, 0, 3, "预警配色" },
+    { __ZQ_W_TOGGLE, 149, 0, 18, 1, 0, "预警调试" },
+    /* ---- 子界面 3: 投掷预测 ---- */
+    { __ZQ_W_TOGGLE, 102, 0, 19, 0, 0, "手雷预测" },
+    { __ZQ_W_TOGGLE, 119, 0, 19, 0, 1, "投掷物数据源" },
+    { __ZQ_W_SLIDER, 103, 0, 19, 0, 2, "手雷爆炸半径" },
+    { __ZQ_W_SLIDER, 104, 0, 19, 0, 3, "轨迹采样点数" },
+    { __ZQ_W_TOGGLE, 105, 0, 19, 1, 0, "烟雾范围" },
+    { __ZQ_W_SLIDER, 106, 0, 19, 1, 1, "烟雾半径" },
+    { __ZQ_W_SLIDER, 107, 0, 19, 1, 2, "烟雾持续时间" },
+    { __ZQ_W_TOGGLE, 108, 0, 19, 1, 3, "燃烧瓶范围" },
+    { __ZQ_W_SLIDER, 109, 0, 19, 2, 0, "燃烧瓶半径" },
+    { __ZQ_W_SLIDER, 110, 0, 19, 2, 1, "燃烧瓶持续时间" },
+    { __ZQ_W_TOGGLE, 111, 0, 19, 2, 2, "铝热弹范围" },
+    { __ZQ_W_SLIDER, 112, 0, 19, 2, 3, "铝热弹半径" },
+    { __ZQ_W_SLIDER, 113, 0, 19, 3, 0, "铝热弹持续时间" },
+    { __ZQ_W_SLIDER, 114, 0, 19, 3, 1, "投掷物显示距离" },
+    { __ZQ_W_SLIDER, 115, 0, 19, 3, 2, "手雷轨迹颜色" },
+    { __ZQ_W_SLIDER, 116, 0, 19, 3, 3, "烟雾颜色" },
+    { __ZQ_W_SLIDER, 117, 0, 19, 4, 0, "燃烧瓶颜色" },
+    { __ZQ_W_SLIDER, 118, 0, 19, 4, 1, "铝热弹颜色" },
+    { __ZQ_W_SLIDER, 120, 0, 19, 4, 2, "预测初速" },
+    { __ZQ_W_SLIDER, 121, 0, 19, 4, 3, "预测仰角" },
+    { __ZQ_W_SLIDER, 122, 0, 19, 5, 0, "预测飞行时长" },
+    { __ZQ_W_TOGGLE, 133, 0, 19, 5, 1, "安全区预测" },
+    /* ---- 子界面 4: 灵动岛 ---- */
+    { __ZQ_W_TOGGLE, 100, 0, 20, 0, 0, "灵动岛" },
+    { __ZQ_W_SLIDER, 101, 0, 20, 0, 1, "灵动岛配色" },
+    /* ---- 子界面 5: 自瞄总控 ---- */
+    { __ZQ_W_TOGGLE, 12, 0, 21, 0, 0, "自瞄总开关" },
+    { __ZQ_W_TOGGLE, 13, 0, 21, 0, 1, "压枪" },
+    { __ZQ_W_TOGGLE, 76, 0, 21, 0, 2, "开镜自动判定" },
+    { __ZQ_W_TOGGLE, 72, 0, 21, 0, 3, "狙击枪锁定" },
+    { __ZQ_W_TOGGLE, 73, 0, 21, 1, 0, "喷子锁定" },
+    { __ZQ_W_TOGGLE, 74, 0, 21, 1, 1, "龙息弹锁定" },
+    { __ZQ_W_TOGGLE, 75, 0, 21, 1, 2, "类名锁" },
+    { __ZQ_W_TOGGLE, 63, 0, 21, 1, 3, "编辑类名锁" },
+    { __ZQ_W_TOGGLE, 77, 0, 21, 2, 0, "自动保存" },
+    { __ZQ_W_TOGGLE, 78, 0, 21, 2, 1, "自动初始化" },
+    { __ZQ_W_TOGGLE, 126, 0, 21, 2, 2, "自动识别枪械配件" },
+    { __ZQ_W_TOGGLE, 127, 0, 21, 2, 3, "软锁速度" },
+    { __ZQ_W_TOGGLE, 128, 0, 21, 3, 0, "倒地不锁" },
+    /* ---- 子界面 6: 腰射参数 ---- */
+    { __ZQ_W_SLIDER, 64, 0, 22, 0, 0, "腰射平滑" },
+    { __ZQ_W_SLIDER, 65, 0, 22, 0, 1, "腰射速度" },
+    { __ZQ_W_SLIDER, 66, 0, 22, 0, 2, "腰射范围" },
+    { __ZQ_W_SLIDER, 67, 0, 22, 0, 3, "腰射距离" },
+    /* ---- 子界面 7: 开镜参数 ---- */
+    { __ZQ_W_SLIDER, 68, 0, 23, 0, 0, "开镜平滑" },
+    { __ZQ_W_SLIDER, 69, 0, 23, 0, 1, "开镜速度" },
+    { __ZQ_W_SLIDER, 70, 0, 23, 0, 2, "开镜范围" },
+    { __ZQ_W_SLIDER, 71, 0, 23, 0, 3, "开镜距离" },
+    /* ---- 子界面 8: 陀螺仪 ---- */
+    { __ZQ_W_TOGGLE, 123, 0, 24, 0, 0, "陀螺仪辅助" },
+    { __ZQ_W_SLIDER, 124, 0, 24, 0, 1, "陀螺仪强度" },
+    { __ZQ_W_TOGGLE, 125, 0, 24, 0, 2, "陀螺仪自适应" },
+    /* ---- 子界面 9: 喷子闪镜 ---- */
+    { __ZQ_W_TOGGLE, 90, 0, 25, 0, 0, "喷子自动闪镜" },
+    { __ZQ_W_TOGGLE, 91, 0, 25, 0, 1, "抓取开镜键" },
+    { __ZQ_W_TOGGLE, 95, 0, 25, 0, 2, "抓取开火键" },
+    { __ZQ_W_TOGGLE, 98, 0, 25, 0, 3, "触摸区域可视化" },
+    { __ZQ_W_SLIDER, 94, 0, 25, 1, 0, "闪镜按住时长" },
+    { __ZQ_W_SLIDER, 92, 0, 25, 1, 1, "自定义开镜X" },
+    { __ZQ_W_SLIDER, 93, 0, 25, 1, 2, "自定义开镜Y" },
+    { __ZQ_W_SLIDER, 96, 0, 25, 1, 3, "自定义开火X" },
+    { __ZQ_W_SLIDER, 97, 0, 25, 2, 0, "自定义开火Y" },
+    /* ---- 子界面 10: 雷达 ---- */
+    { __ZQ_W_TOGGLE, 5, 0, 26, 0, 0, "共享雷达" },
+    { __ZQ_W_TOGGLE, 87, 0, 26, 0, 1, "共享雷达" },
+    { __ZQ_W_TOGGLE, 14, 0, 26, 0, 2, "本地雷达" },
+    { __ZQ_W_TOGGLE, 19, 0, 26, 0, 3, "雷达视野" },
+    { __ZQ_W_TOGGLE, 20, 0, 26, 1, 0, "雷达锁定" },
+    { __ZQ_W_TOGGLE, 89, 0, 26, 1, 1, "雷达数据源" },
+    { __ZQ_W_TOGGLE, 28, 0, 26, 1, 2, "复位雷达" },
+    { __ZQ_W_SLIDER, 88, 0, 26, 1, 3, "共享雷达半径" },
 };
 
 /* ---- 菜单 2: 王者荣耀 (Unity/IL2CPP) —— XF 5.0.101 公益版菜单移植 ----
@@ -559,44 +676,44 @@ static struct __zq_widget __zq_widgets_pubg[] = {
  * 赞助版"改血量/等级/装备掉落/反向注入"违反不动内存约束, 已剔除,
  * 改为对应的只读 ESP 显示 (BONE/BOX/HP/NAME/DIST/SKILL).
  * tabs: RDR=战局雷达/实时视野, ESP=阵营/技能/显示, SYS=帧率/温控/触控 */
-static const char *const __zq_tabs_hok[__ZQ_VTABS] = { "RDR", "ESP", "SYS" };
+static const char *const __zq_tabs_hok[__ZQ_VTABS] = { "雷达", "透视", "系统" };
 static struct __zq_widget __zq_widgets_hok[] = {
     /* RDR: 战局雷达 + 实时视野 + 地图显示内容 */
-    { __ZQ_W_TOGGLE, 15, 0, 0, 0, "RADAR" },
-    { __ZQ_W_TOGGLE, 16, 0, 0, 1, "ENEMY" },
-    { __ZQ_W_TOGGLE, 19, 0, 0, 2, "VIS"   },
-    { __ZQ_W_TOGGLE, 20, 0, 0, 3, "LOCK"  },
-    { __ZQ_W_PLUS,   21, 0, 1, 0, "SCL+"  },
-    { __ZQ_W_MINUS,  22, 0, 1, 1, "SCL-"  },
-    { __ZQ_W_TOGGLE, 28, 0, 1, 2, "HOME"  },
-    { __ZQ_W_TOGGLE, 17, 0, 1, 3, "FACTION"},
+    { __ZQ_W_TOGGLE, 15, 0, 0, 0, "战局雷达" },
+    { __ZQ_W_TOGGLE, 16, 0, 0, 1, "敌人" },
+    { __ZQ_W_TOGGLE, 19, 0, 0, 2, "视野"   },
+    { __ZQ_W_TOGGLE, 20, 0, 0, 3, "锁定"  },
+    { __ZQ_W_PLUS,   21, 0, 1, 0, "比例+"  },
+    { __ZQ_W_MINUS,  22, 0, 1, 1, "比例-"  },
+    { __ZQ_W_TOGGLE, 28, 0, 1, 2, "复位"  },
+    { __ZQ_W_TOGGLE, 17, 0, 1, 3, "阵营"},
     /* ESP: 阵营视角 + 技能状态(只读) + 原公益版只读显示 */
     /* STAT = 对方状态(HP/ARMOR/名字) 只读摘要; 技能冷却 CD 需 libil2cpp.so
      * 真机偏移校准, 无偏移前不伪造 CD 数字. */
-    { __ZQ_W_TOGGLE, 18, 1, 0, 0, "STAT"  },
-    { __ZQ_W_TOGGLE,  2, 1, 0, 1, "BOX"   },
-    { __ZQ_W_TOGGLE,  3, 1, 0, 2, "HP"    },
-    { __ZQ_W_TOGGLE,  6, 1, 0, 3, "NAME"  },
-    { __ZQ_W_TOGGLE,  7, 1, 1, 0, "DIST"  },
-    { __ZQ_W_TOGGLE,  1, 1, 1, 1, "BONE"  },
-    { __ZQ_W_TOGGLE, 10, 1, 1, 2, "TEAM"  },
-    { __ZQ_W_TOGGLE, 11, 1, 1, 3, "CROSS" },
+    { __ZQ_W_TOGGLE, 18, 1, 0, 0, "状态"  },
+    { __ZQ_W_TOGGLE,  2, 1, 0, 1, "方框"   },
+    { __ZQ_W_TOGGLE,  3, 1, 0, 2, "血量"    },
+    { __ZQ_W_TOGGLE,  6, 1, 0, 3, "名字"  },
+    { __ZQ_W_TOGGLE,  7, 1, 1, 0, "距离"  },
+    { __ZQ_W_TOGGLE,  1, 1, 1, 1, "骨架"  },
+    { __ZQ_W_TOGGLE, 10, 1, 1, 2, "队伍"  },
+    { __ZQ_W_TOGGLE, 11, 1, 1, 3, "准星" },
     /* MAIM(30): MOBA 技能落点吸附自瞄 —— 自研, 纯内核只读 __na_gt() 快照
      * + nova_inject.c 虚拟触摸设备修正技能落点; 不写游戏内存/不hook/不注入
      * 用户进程. 与 FPS 的 __na_set_aim_en() 角速度通道完全独立. */
-    { __ZQ_W_TOGGLE, 30, 1, 2, 0, "MAIM"  },
-    { __ZQ_W_TOGGLE, 35, 1, 2, 1, "AVTR"  },
+    { __ZQ_W_TOGGLE, 30, 1, 2, 0, "技瞄"  },
+    { __ZQ_W_TOGGLE, 35, 1, 2, 1, "虚拟触"  },
     /* SYS: 稳帧显示/温控只读/离场省电/触控穿透/音量键切换 */
-    { __ZQ_W_TOGGLE, 25, 2, 0, 0, "FPS"   },
-    { __ZQ_W_TOGGLE, 26, 2, 0, 1, "TMP"   },
-    { __ZQ_W_TOGGLE, 27, 2, 0, 2, "SAVE"  },
-    { __ZQ_W_TOGGLE, 23, 2, 0, 3, "PEN"   },
-    { __ZQ_W_TOGGLE, 24, 2, 1, 0, "VKEY"  },
+    { __ZQ_W_TOGGLE, 25, 2, 0, 0, "帧率"   },
+    { __ZQ_W_TOGGLE, 26, 2, 0, 1, "温度"   },
+    { __ZQ_W_TOGGLE, 27, 2, 0, 2, "省电"  },
+    { __ZQ_W_TOGGLE, 23, 2, 0, 3, "穿透"   },
+    { __ZQ_W_TOGGLE, 24, 2, 1, 0, "音量键"  },
     /* 1/2/3/4 技能独立自瞄开关: 关掉的技能按下直接直通, 不吸附不吞手势 */
-    { __ZQ_W_TOGGLE, 31, 2, 2, 0, "S1"    },
-    { __ZQ_W_TOGGLE, 32, 2, 2, 1, "S2"    },
-    { __ZQ_W_TOGGLE, 33, 2, 2, 2, "S3"    },
-    { __ZQ_W_TOGGLE, 34, 2, 2, 3, "S4"    },
+    { __ZQ_W_TOGGLE, 31, 2, 2, 0, "一技"    },
+    { __ZQ_W_TOGGLE, 32, 2, 2, 1, "二技"    },
+    { __ZQ_W_TOGGLE, 33, 2, 2, 2, "三技"    },
+    { __ZQ_W_TOGGLE, 34, 2, 2, 3, "四技"    },
 };
 
 /* ---- 菜单 3: 三角洲行动 (UE5) —— 战术射击 (com.tencent.tmgp.dfm) ----
@@ -605,29 +722,62 @@ static struct __zq_widget __zq_widgets_hok[] = {
  *       AIM=陀螺仪自瞄/压枪 (直接驱动 __na_set_aim_en/__na_set_recoil_en)
  *       RDR=异地共享雷达/本机战术雷达 (共享盘 + 本地盘双叠显示)
  * 全部纯内核只读 access_process_vm 快照 + DRM 帧缓冲直画, 零游戏内存写入. */
-static const char *const __zq_tabs_dfm[__ZQ_VTABS] = { "ESP", "AIM", "RDR" };
+static const char *const __zq_tabs_dfm[__ZQ_VTABS] = { "透视", "自瞄", "雷达" };
 static struct __zq_widget __zq_widgets_dfm[] = {
     /* ESP: UE5 战术接触信息 —— 全部来自 __na_gt() 只读 target 快照 */
-    { __ZQ_W_TOGGLE,  2, 0, 0, 0, "BOX"   },  /* UE5 角色包围盒 bx/by/w/h */
-    { __ZQ_W_TOGGLE,  1, 0, 0, 1, "BONE"  },  /* UE5 14 点骨骼 bones[][] */
-    { __ZQ_W_TOGGLE,  3, 0, 0, 2, "HP"    },  /* 生命值条 target.hp */
-    { __ZQ_W_TOGGLE,  8, 0, 0, 3, "ARMOR" },  /* 护甲/头盔值 target.armor */
-    { __ZQ_W_TOGGLE,  6, 0, 1, 0, "NAME"  },  /* 干员 ID target.name */
-    { __ZQ_W_TOGGLE,  9, 0, 1, 1, "WPN"   },  /* 当前武器 target.weapon */
-    { __ZQ_W_TOGGLE,  7, 0, 1, 2, "DIST"  },  /* 战术测距( boxes -> m ) */
-    { __ZQ_W_TOGGLE, 10, 0, 1, 3, "TEAM"  },  /* 阵营识别 target.team */
-    { __ZQ_W_TOGGLE, 11, 0, 2, 0, "CROSS" },  /* 中心准星圈 pure draw */
+    { __ZQ_W_TOGGLE,  2, 0, 0, 0, "方框"   },
+    { __ZQ_W_TOGGLE,  1, 0, 0, 1, "骨架"  },
+    { __ZQ_W_TOGGLE,  3, 0, 0, 2, "血量"    },
+    { __ZQ_W_TOGGLE,  8, 0, 0, 3, "护甲" },
+    { __ZQ_W_TOGGLE,  6, 0, 1, 0, "名字"  },
+    { __ZQ_W_TOGGLE,  9, 0, 1, 1, "武器"   },
+    { __ZQ_W_TOGGLE,  7, 0, 1, 2, "距离"  },
+    { __ZQ_W_TOGGLE, 10, 0, 1, 3, "队伍"  },
+    { __ZQ_W_TOGGLE, 11, 0, 2, 0, "准星" },
+    { __ZQ_W_TOGGLE,134, 0, 2, 1, "出掩红"  },  /* 出掩体红增强+顶部射线 */
+    { __ZQ_W_TOGGLE,132, 0, 2, 2, "载具"   },  /* 载具绘制 */
+    { __ZQ_W_TOGGLE,128, 0, 2, 3, "倒不锁"  },  /* 倒地不锁 */
     /* AIM: 直接推入 nova_aim.c 主开关 (与和平同族 FPS 触控自瞄/压枪) */
-    { __ZQ_W_TOGGLE, 12, 1, 0, 0, "AIM"   },  /* __na_set_aim_en(nv) */
-    { __ZQ_W_TOGGLE, 13, 1, 0, 1, "REC"   },  /* __na_set_recoil_en(nv) */
+    { __ZQ_W_TOGGLE, 12, 1, 0, 0, "自瞄"   },
+    { __ZQ_W_TOGGLE, 13, 1, 0, 1, "压枪"   },
+    { __ZQ_W_TOGGLE,123, 1, 0, 2, "陀螺仪"  },  /* 陀螺仪辅助微调 */
+    { __ZQ_W_TOGGLE,125, 1, 0, 3, "陀自适"  },  /* 陀螺仪自适应 */
+    { __ZQ_W_TOGGLE,126, 1, 1, 0, "识枪械" },  /* 自动识别枪械+配件 */
+    { __ZQ_W_TOGGLE,127, 1, 1, 1, "软锁"  },  /* 软锁 */
+    { __ZQ_W_PLUS,  124, 1, 1, 2, "陀强+"  },
+    { __ZQ_W_MINUS, 124, 1, 1, 3, "陀强-"  },
     /* RDR: 共享雷达(__nh_set_enabled)+本机雷达, 世界厘米 -> 雷达像素 */
-    { __ZQ_W_TOGGLE,  5, 2, 0, 0, "SHARE" },  /* __zq_radar() IPv6 peer */
-    { __ZQ_W_TOGGLE, 14, 2, 0, 1, "LOCAL" },  /* 本机圆盘 pure draw */
+    { __ZQ_W_TOGGLE,  5, 2, 0, 0, "共享" },
+    { __ZQ_W_TOGGLE, 14, 2, 0, 1, "本地" },
+    { __ZQ_W_TOGGLE,133, 2, 0, 2, "安全区"  },  /* 安全区预测 */
 };
 
-/* ---- 菜单 4: 无畏契约手游 (自研) —— 骨架, 待爸爸定功能 ---- */
-static const char *const __zq_tabs_vct[__ZQ_VTABS] = { "ESP", "AIM", "RDR" };
-static struct __zq_widget __zq_widgets_vct[] = { /* 待填: 包名/功能待真机确认 */ };
+/* ---- 菜单 4: 无畏契约手游 (自研 FPS, 技能投掷物体系) ---- */
+static const char *const __zq_tabs_vct[__ZQ_VTABS] = { "透视", "自瞄", "雷达" };
+static struct __zq_widget __zq_widgets_vct[] = {
+    /* ESP: 角色透视 + 出掩体红增强 + 顶部射线 */
+    { __ZQ_W_TOGGLE,  2, 0, 0, 0, "方框"   },
+    { __ZQ_W_TOGGLE,  1, 0, 0, 1, "骨架"  },
+    { __ZQ_W_TOGGLE,  3, 0, 0, 2, "血量"    },
+    { __ZQ_W_TOGGLE,  6, 0, 0, 3, "名字"  },
+    { __ZQ_W_TOGGLE,  7, 0, 1, 0, "距离"  },
+    { __ZQ_W_TOGGLE, 10, 0, 1, 1, "队伍"  },
+    { __ZQ_W_TOGGLE, 11, 0, 1, 2, "准星" },
+    { __ZQ_W_TOGGLE,134, 0, 1, 3, "出掩红"  },
+    { __ZQ_W_TOGGLE,128, 0, 2, 0, "倒不锁"  },
+    /* AIM: 陀螺仪辅助/自适应 + 自动识别枪械/配件 + 软锁 */
+    { __ZQ_W_TOGGLE, 12, 1, 0, 0, "自瞄"   },
+    { __ZQ_W_TOGGLE, 13, 1, 0, 1, "压枪"   },
+    { __ZQ_W_TOGGLE,123, 1, 0, 2, "陀螺仪"  },
+    { __ZQ_W_TOGGLE,125, 1, 0, 3, "陀自适"  },
+    { __ZQ_W_TOGGLE,126, 1, 1, 0, "识枪械" },
+    { __ZQ_W_TOGGLE,127, 1, 1, 1, "软锁"  },
+    { __ZQ_W_PLUS,  124, 1, 1, 2, "陀强+"  },
+    { __ZQ_W_MINUS, 124, 1, 1, 3, "陀强-"  },
+    /* RDR: 雷达 + 安全区(竞技地图预测) */
+    { __ZQ_W_TOGGLE, 14, 2, 0, 0, "本地" },
+    { __ZQ_W_TOGGLE,133, 2, 0, 1, "安全区"  },
+};
 
 /* widget 数按各菜单表长计算 (VCT 骨架为空 -> 0, 渲染全 dim 空格, 符合"待填"). */
 #define __ZQ_WIDGET_N_PUBG (sizeof(__zq_widgets_pubg) / sizeof(__zq_widgets_pubg[0]))
@@ -1002,6 +1152,34 @@ static void __zq_draw_cjk(struct iosys_map *map, const struct drm_framebuffer *f
     }
 }
 
+/* draw one UTF-8 menu label: ASCII -> 5x7 scale2 (12px), CJK -> 16x16.
+ * 汉字与 ASCII 混排不越格 (cell 78x26, 最多 4 汉字 = 64px). */
+static void __zq_draw_menu_label(struct iosys_map *map, const struct drm_framebuffer *fb,
+                                 u32 x, u32 y, const char *s, u32 word)
+{
+    u32 cx = x;
+    while (*s) {
+        u8 c = (u8)*s;
+        if (c < 0x80) {
+            if (!c) break;
+            __zq_draw_text(map, fb, cx, y, &c, 1, word, 2);
+            cx += 12;
+            s++;
+        } else if ((c & 0xe0) == 0xe0 && (u8)s[1] && (u8)s[2]) {
+            u16 cp = (u16)(((u32)(c & 0x0f) << 12) |
+                           ((u32)((u8)s[1] & 0x3f) << 6) |
+                            ((u8)s[2] & 0x3f));
+            __zq_draw_cjk(map, fb, cx, y - 2, cp, word);
+            cx += 16;
+            s += 3;
+        } else {
+            cx += 6;
+            s++;
+        }
+        if (cx >= fb->width) break;
+    }
+}
+
 /* draw a UTF-16LE string: ASCII -> 5x7 (6px advance), CJK -> 16x16.
  * bytes is an even count from the target struct; embedded NUL stops. */
 static void __zq_draw_utf16(struct iosys_map *map, const struct drm_framebuffer *fb,
@@ -1027,6 +1205,350 @@ static void __zq_draw_utf16(struct iosys_map *map, const struct drm_framebuffer 
     }
 }
 
+/* 世界坐标 (cm) -> fb 像素投影, 纯整数 Q16 (与 nova_aim.c __na_w2s 同公式).
+ * 返回 1 = 在屏幕内, 0 = 背后/屏幕外. 全整数, 无浮点指令. */
+static s32 __zq_f2q_d(const void *p)
+{
+    u32 bits, exp, mant;
+    s32 q;
+    memcpy(&bits, p, sizeof(bits));
+    exp = (bits >> 23) & 0xffu;
+    mant = bits & 0x7fffffu;
+    if (exp == 0xffu) return 0;
+    if (bits & 0x80000000u) {
+        if (!exp && !mant) return 0;
+        q = -((s32)((mant | 0x800000u) >> 7) << (exp ? (s32)exp - 150 : -149));
+    } else {
+        if (!exp) return 0;
+        q = (s32)((mant | 0x800000u) >> 7) << ((s32)exp - 150);
+    }
+    return q;
+}
+static s32 __zq_qmul(s32 a, s32 b)
+{
+    return (s32)(((s64)a * b) >> 16);
+}
+static s32 __zq_qdiv(s32 a, s32 b)
+{
+    if (!b) return 0;
+    return (s32)(((s64)a << 16) / b);
+}
+static int __zq_w2s_world(const u32 *m, const int wpos[3],
+                          u32 sw, u32 sh, u32 *out_x, u32 *out_y)
+{
+    s32 mm[16], pp[3], x, y, w, half, swq, shq;
+    int i;
+    if (!m) return 0;
+    for (i = 0; i < 16; i++) mm[i] = __zq_f2q_d(&m[i]);
+    for (i = 0; i < 3; i++) pp[i] = wpos[i] << 16;  /* cm -> Q16 (cm < 32768) */
+    x = __zq_qmul(mm[0], pp[0]) + __zq_qmul(mm[4], pp[1]) +
+        __zq_qmul(mm[8], pp[2]) + mm[12];
+    y = __zq_qmul(mm[1], pp[0]) + __zq_qmul(mm[5], pp[1]) +
+        __zq_qmul(mm[9], pp[2]) + mm[13];
+    w = __zq_qmul(mm[3], pp[0]) + __zq_qmul(mm[7], pp[1]) +
+        __zq_qmul(mm[11], pp[2]) + mm[15];
+    if (w <= 65) return 0;
+    swq = (s32)(sw << 16); shq = (s32)(sh << 16);
+    half = __zq_qmul(__zq_qdiv(x, w), 32768) + 32768;
+    x = __zq_qmul(half, swq);
+    half = __zq_qmul(__zq_qdiv(y, w), 32768) + 32768;
+    y = __zq_qmul(65536 - half, shq);
+    if (x < 0 || x > swq || y < 0 || y > shq) return 0;
+    *out_x = (u32)(x >> 16);
+    *out_y = (u32)(y >> 16);
+    return 1;
+}
+
+/* 灵动岛 (顶部中央胶囊): 视野内真人/人机 + 全图人数汇总.
+ * 全部来自 __na_get_island_snap() 只读快照; 未校准的真人/人机保持 unknown,
+ * 不伪造数字. 当宽度超出屏幕时整体左移保证不裁切. */
+/* 珍贵物资半透明背景 (背景颜色深度 0..100, 纯整数 alpha 混合, 无浮点).
+ * 逐像素读回 fb 原像素, 与深灰/黑按深度混合; 深度=0 完全透明不写. */
+static void __zq_rl_fill(struct iosys_map *map, const struct drm_framebuffer *fb,
+                         u32 x, u32 y, u32 w, u32 h, u32 depth, u32 fourcc)
+{
+    u32 j, i;
+    if (depth == 0) return;
+    if (depth > 100) depth = 100;
+    (void)fourcc;
+    for (j = y; j < y + h; j++) {
+        if (j >= fb->height) break;
+        for (i = x; i < x + w; i++) {
+            unsigned long off;
+            u32 old, r, g, b;
+            if (i >= fb->width) break;
+            off = (unsigned long)j * fb->pitches[0] +
+                  (unsigned long)i * fb->format->cpp[0];
+            if (map->is_iomem)
+                old = ioread32((void __iomem *)(map->vaddr_iomem + off));
+            else
+                old = *(u32 *)((u8 *)map->vaddr + off);
+            r = ((old >> 16) & 0xff) * (100 - depth) / 100;
+            g = ((old >> 8) & 0xff) * (100 - depth) / 100;
+            b = (old & 0xff) * (100 - depth) / 100;
+            __zq_put_pixel(map, fb, i, j, (r << 16) | (g << 8) | b);
+        }
+    }
+}
+
+/* 珍贵物资竖列表: 空投枪(AWM/Mk14/Groza/M249/MG3/P90/AMR/M200) +
+ * 特殊子弹(.300/.458) + 信号枪/信号弹/召唤信号枪/金叉/空投箱.
+ * 数据源 __na_get_loot_snap() 只读快照 (flags bit3), 距离升序, 竖排显示
+ * 名称 + 距离(m) + 打开状态. 支持拖动/缩放/背景深度/固定开关. */
+static void __zq_rare_list_paint(struct iosys_map *map,
+                                 const struct drm_framebuffer *fb, u32 fourcc)
+{
+    struct nova_loot_snap *ls;
+    int li, order[NOVA_LOOT_MAX], n = 0;
+    u32 lx, ly, lw, lh;
+    u32 depth, border, txt, dim;
+    int row_h = 20, max_rows, r, head_h = 26;
+
+    __zq_rl_geom(map, fb);
+    lx = (u32)__zq_rl_x; ly = (u32)__zq_rl_y;
+    lw = (u32)__zq_rl_w; lh = (u32)__zq_rl_h;
+    depth = (u32)__zq_cfg_get(__NC_RLIST_BG);
+    border = __zq_pixel(0xffff40c0u, fourcc);
+    txt    = __zq_pixel(0xffffffffu, fourcc);
+    dim    = __zq_pixel(0xffb0b0b0u, fourcc);
+
+    __zq_rl_fill(map, fb, lx, ly, lw, lh, depth, fourcc);
+    __zq_box(map, fb, lx, ly, lw, lh, border, 0);
+    __zq_box(map, fb, lx, ly, lw, head_h, border, 0);
+    __zq_cstr(map, fb, lx + 8, ly + 5, "RARE", border);
+    __zq_cstr(map, fb, lx + 44, ly + 5, "M", dim);
+    if (!__zq_cfg_get(__NC_RLIST_FX))
+        __zq_cstr(map, fb, lx + lw - 56, ly + 5, "DRAG", dim);
+
+    ls = __na_get_loot_snap ? __na_get_loot_snap() : NULL;
+    if (!ls || ls->n <= 0)
+        return;
+    for (li = 0; li < ls->n && li < NOVA_LOOT_MAX; li++)
+        if (ls->item[li].flags & 8u)
+            order[n++] = li;
+    /* 距离升序插入排序 (小数组, 无动态分配无浮点) */
+    for (li = 1; li < n; li++) {
+        int key = order[li], k = li - 1;
+        while (k >= 0 && ls->item[order[k]].dist_m > ls->item[key].dist_m) {
+            order[k + 1] = order[k];
+            k--;
+        }
+        order[k + 1] = key;
+    }
+    max_rows = (int)(lh > head_h + 4 ? (lh - head_h - 4) / (u32)row_h : 0);
+    for (r = 0; r < max_rows && r < n; r++) {
+        const struct nova_loot_item *it = &ls->item[order[r]];
+        u32 ry = ly + head_h + (u32)r * (u32)row_h;
+        u32 col = __zq_pixel(it->color, fourcc);
+        int tx = (int)(lx + 8);
+        __zq_box(map, fb, lx + 2, ry, 4, row_h - 2, col, 1);
+        __zq_draw_text(map, fb, (u32)tx, ry + 4,
+                       (const u8 *)it->name, strlen(it->name), col, 1);
+        tx += 6 * (int)strlen(it->name) + 8;
+        __zq_num(map, fb, (u32)tx, ry + 4, it->dist_m, txt, 1);
+        tx += 42;
+        if (it->flags & 1u)
+            __zq_cstr(map, fb, (u32)tx, ry + 4, "OPEN",
+                      __zq_pixel(0xffff8020u, fourcc));
+        else if (it->flags & 2u)
+            __zq_cstr(map, fb, (u32)tx, ry + 4, "GOLD",
+                      __zq_pixel(0xffffd000u, fourcc));
+    }
+    if (!__zq_cfg_get(__NC_RLIST_FX))
+        __zq_box(map, fb, lx + lw - 12, ly + lh - 12, 10, 10, border, 0);
+}
+
+static void __zq_island_paint(struct iosys_map *map,
+                              const struct drm_framebuffer *fb, u32 fourcc)
+{
+    struct nova_island_snap *is;
+    u32 cap_w = 420, cap_h = 44, cx, cy;
+    u32 bg, border, txt, human, bot, dim;
+    s32 ci = __zq_cfg_get(__NC_ISCOL);
+    if (ci < 0 || ci >= 10) ci = 3;
+    is = __na_get_island_snap ? __na_get_island_snap() : NULL;
+    if (!is) return;
+    cx = fb->width  > cap_w ? (fb->width  - cap_w) / 2 : 0;
+    cy = fb->height > 80 ? 6 : 0;
+    bg     = __zq_pixel(0xe8101014u, fourcc);
+    border = __zq_pixel(__ncfg_palette ? __ncfg_palette[ci] : 0xff00e5ffu, fourcc);
+    txt    = __zq_pixel(0xffffffffu, fourcc);
+    human  = __zq_pixel(0xffff5050u, fourcc);
+    bot    = __zq_pixel(0xff60c0ffu, fourcc);
+    dim    = __zq_pixel(0xff909090u, fourcc);
+    __zq_box(map, fb, cx, cy, cap_w, cap_h, bg, 1);
+    __zq_box(map, fb, cx, cy, cap_w, cap_h, border, 0);
+    /* 第 1 行: 视野内 真人/人机 (未知计入真人栏位外单独提示) */
+    __zq_cstr(map, fb, cx + 10, cy + 5, "视野", human);
+    __zq_num(map, fb, cx + 46, cy + 7, (s32)(is->vis_human + is->unknown), human, 1);
+    __zq_cstr(map, fb, cx + 66, cy + 5, "真人", txt);
+    __zq_num(map, fb, cx + 102, cy + 7, (s32)is->vis_human, human, 1);
+    __zq_cstr(map, fb, cx + 128, cy + 5, "人机", txt);
+    __zq_num(map, fb, cx + 164, cy + 7, (s32)is->vis_bot, bot, 1);
+    /* 第 2 行: 全图 真人 X 人机 Y | 总人数 */
+    __zq_cstr(map, fb, cx + 10, cy + 25, "全图", dim);
+    __zq_cstr(map, fb, cx + 46, cy + 25, "真人", txt);
+    __zq_num(map, fb, cx + 82, cy + 27, (s32)is->total_human, human, 1);
+    __zq_cstr(map, fb, cx + 108, cy + 25, "人机", txt);
+    __zq_num(map, fb, cx + 144, cy + 27, (s32)is->total_bot, bot, 1);
+    __zq_cstr(map, fb, cx + 176, cy + 25, "总", dim);
+    __zq_num(map, fb, cx + 204, cy + 27,
+             (s32)(is->total_human + is->total_bot + is->unknown), txt, 1);
+    if (is->unknown)
+        __zq_cstr(map, fb, cx + 232, cy + 25, "未校准", dim);
+}
+
+/* 敌人掐投掷物预警: 显示"掐"动作 + 投掷物种类文字 + 引信倒计时.
+ * 数据源 __na_get_pin_snap() (纯只读状态快照, 无 hook/注入);
+ * 偏移未校准时 n=0, 绝不伪造倒计时. 绘制层级与稀有物资同级靠后. */
+static void __zq_pin_warn_paint(struct iosys_map *map,
+                                const struct drm_framebuffer *fb, u32 fourcc)
+{
+    struct nova_pin_snap *ps;
+    int pi;
+    s32 dist_lim;
+    if (!__na_get_pin_snap || !__zq_cfg_get(__NC_PINWARN)) return;
+    ps = __na_get_pin_snap();
+    if (!ps || !ps->n) return;
+    dist_lim = __zq_cfg_get(__NC_PINDIST);
+    {
+        u32 ci = __zq_cfg_get(__NC_PINC);
+        u32 col = __zq_pixel(__ncfg_palette ? __ncfg_palette[ci < 10 ? ci : 0]
+                                            : 0xffff2020u, fourcc);
+        u32 warn = __zq_pixel(0xffff50f0u, fourcc);
+    for (pi = 0; pi < (int)ps->n && pi < NOVA_PIN_MAX; pi++) {
+        const struct nova_pin_item *it = &ps->item[pi];
+        u32 x, y, left_s;
+        const char *what;
+        if (!it->state) continue;
+        if (dist_lim > 0 && it->dist_m > dist_lim) continue;
+        x = __zq_fbits_to_px(&it->bx);
+        y = __zq_fbits_to_px(&it->by);
+        /* 倒计时 = 引信总时长 - 已掐时长; 0 表示未知 */
+        left_s = (it->fuse_ms > it->cook_ms)
+               ? (it->fuse_ms - it->cook_ms + 999u) / 1000u : 0u;
+        switch (it->kind) {
+        case NOVA_PIN_SMOKE: what = "烟雾弹"; break;
+        case NOVA_PIN_FIRE:  what = "燃烧瓶"; break;
+        case NOVA_PIN_THERM: what = "铝热弹"; break;
+        case NOVA_PIN_FLASH: what = "震爆弹"; break;
+        case NOVA_PIN_STUN:  what = "闪光弹"; break;
+        default:             what = "手雷";   break;
+        }
+        /* 掐的动作提示框: 闪烁边框 + "掐"字 + 种类文字 + 倒计时 */
+        __zq_box(map, fb, x - 30, y - 56, 132, 22, col, 1);
+        __zq_box(map, fb, x - 30, y - 56, 132, 22, warn, 0);
+        __zq_cstr(map, fb, x - 24, y - 54, "掐", warn);
+        if (__zq_cfg_get(__NC_PINTXT)) {
+            __zq_cstr(map, fb, x - 4, y - 54, what, warn);
+            if (left_s) {
+                __zq_num(map, fb, x + 64, y - 54, (s32)left_s, warn, 1);
+                __zq_cstr(map, fb, x + 84, y - 54, "秒", warn);
+            }
+        }
+        if (__zq_cfg_get(__NC_PINCDBG)) {
+            __zq_num(map, fb, x - 24, y - 32, (s32)it->cook_ms, col, 1);
+            __zq_num(map, fb, x + 16, y - 32, (s32)it->fuse_ms, col, 1);
+        }
+    }
+    }
+}
+
+/* 投掷物预测: 轨迹虚线 + 落点十字 + 范围圈 + 持续时间倒计时.
+ * 数据源 __na_get_throw_snap() (真实只读快照或预测模式), 全整数投影. */
+static void __zq_throw_paint(struct iosys_map *map,
+                             const struct drm_framebuffer *fb, u32 fourcc)
+{
+    struct nova_throw_snap *ts;
+    const u32 *mvp;
+    int ti, k;
+    u32 sw, sh;
+    if (!__na_get_throw_snap) return;
+    ts = __na_get_throw_snap();
+    if (!ts || !ts->n) return;
+    mvp = __na_get_mvp ? __na_get_mvp() : NULL;
+    sw = fb->width; sh = fb->height;
+    for (ti = 0; ti < (int)ts->n && ti < NOVA_THROW_MAX; ti++) {
+        const struct nova_throw_item *it = &ts->item[ti];
+        u32 col, lx, ly, ci;
+        s32 rad_q = 0, dur_s = 0;
+        char tag[8];
+        int tag_n = 0;
+        switch (it->kind) {
+        case NOVA_THROW_GRENADE:
+            if (!__zq_cfg_get(__NC_THROW)) continue;
+            ci = __zq_cfg_get(__NC_THRCOL); if (ci >= 10) ci = 0;
+            col = __zq_pixel(__ncfg_palette ? __ncfg_palette[ci] : 0xffff2020u, fourcc);
+            rad_q = __zq_cfg_get(__NC_GRNR);
+            tag[0] = 'G'; tag[1] = 'R'; tag_n = 2;
+            break;
+        case NOVA_THROW_SMOKE:
+            if (!__zq_cfg_get(__NC_SMOKE)) continue;
+            ci = __zq_cfg_get(__NC_SMKCOL); if (ci >= 10) ci = 7;
+            col = __zq_pixel(__ncfg_palette ? __ncfg_palette[ci] : 0xffffffffu, fourcc);
+            rad_q = __zq_cfg_get(__NC_SMR);
+            dur_s = (s32)(it->ttl_ms / 1000);
+            tag[0] = 'S'; tag[1] = 'M'; tag_n = 2;
+            break;
+        case NOVA_THROW_FIRE:
+            if (!__zq_cfg_get(__NC_FIRE)) continue;
+            ci = __zq_cfg_get(__NC_FIRCOL); if (ci >= 10) ci = 5;
+            col = __zq_pixel(__ncfg_palette ? __ncfg_palette[ci] : 0xffff9020u, fourcc);
+            rad_q = __zq_cfg_get(__NC_FIR);
+            dur_s = (s32)(it->ttl_ms / 1000);
+            tag[0] = 'F'; tag[1] = 'I'; tag_n = 2;
+            break;
+        case NOVA_THROW_THERMITE:
+            if (!__zq_cfg_get(__NC_THERM)) continue;
+            ci = __zq_cfg_get(__NC_ALUCOL); if (ci >= 10) ci = 4;
+            col = __zq_pixel(__ncfg_palette ? __ncfg_palette[ci] : 0xffff40c0u, fourcc);
+            rad_q = __zq_cfg_get(__NC_ALUR);
+            dur_s = (s32)(it->ttl_ms / 1000);
+            tag[0] = 'A'; tag[1] = 'L'; tag_n = 2;
+            break;
+        default: continue;
+        }
+        /* 轨迹: 每隔一个点连一段虚线, 纯整数, 不写游戏内存 */
+        for (k = 1; k < (int)it->ntrail; k += 2) {
+            u32 x0, y0, x1, y1;
+            if (it->trail[k][0] == 0 && it->trail[k][1] == 0 &&
+                __zq_cfg_get(__NC_THSRC))
+                continue;   /* 预测模式: trail[].y 恒 0, 跳过投影以省算力 */
+            if (__zq_w2s_world(mvp, it->trail[k - 1], sw, sh, &x0, &y0) &&
+                __zq_w2s_world(mvp, it->trail[k], sw, sh, &x1, &y1))
+                __zq_line(map, fb, x0, y0, x1, y1, col, 1);
+        }
+        if (__zq_w2s_world(mvp, it->landing, sw, sh, &lx, &ly)) {
+            /* 落点十字 + 中心圈 */
+            __zq_line(map, fb, lx - 10, ly, lx + 10, ly, col, 1);
+            __zq_line(map, fb, lx, ly - 10, lx, ly + 10, col, 1);
+            __zq_circle(map, fb, lx, ly, 4, col);
+            /* 范围圈: 半径 Q16 米 -> cm -> 透视投影差得到真实像素半径 */
+            if (rad_q > 0) {
+                int edge[3] = { it->landing[0] + (int)(rad_q / 65536) * 100,
+                                it->landing[1], it->landing[2] };
+                u32 ex, ey, rpx;
+                if (__zq_w2s_world(mvp, edge, sw, sh, &ex, &ey)) {
+                    s32 dx = (s32)ex - (s32)lx, dy = (s32)ey - (s32)ly;
+                    rpx = (u32)__zq_isqrt((u32)(dx * dx + dy * dy));
+                } else {
+                    rpx = (u32)(rad_q >> 16) * 3; /* 投影退化: 3px/m 粗略回退 */
+                }
+                if (rpx > 900) rpx = 900;
+                if (rpx >= 4)
+                    __zq_radar_ring(map, fb, lx, ly, rpx, col);
+                __zq_q16(map, fb, lx + rpx + 4, ly - 8, rad_q, col, 1);
+            }
+            __zq_draw_text(map, fb, lx - 16, ly - 24,
+                           (const u8 *)tag, tag_n, col, 1);
+            if (dur_s > 0) {
+                __zq_num(map, fb, lx + 16, ly - 24, dur_s, col, 1);
+                __zq_cstr(map, fb, lx + 36, ly - 24, "秒", col);
+            }
+        }
+    }
+}
+
 /* 王者荣耀专属（XF Launcher 5.0.101 公益版）纯内核只读状态与绘制参数。 */
 static void __zq_hok_radar_reset(void)
 {
@@ -1049,6 +1571,58 @@ static void __zq_num(struct iosys_map *map, const struct drm_framebuffer *fb,
     for (i = 0; i < n; i++) {
         u8 c = (u8)buf[n - 1 - i];
         __zq_draw_text(map, fb, x + i * 6 * scale, y, &c, 1, word, scale);
+    }
+}
+
+/* 整数显示: Q16 定点值的小数点前/后一位 (如 700 -> "7.0", 1500 -> "15.0") */
+static void __zq_q16(struct iosys_map *map, const struct drm_framebuffer *fb,
+                     u32 x, u32 y, s32 q, u32 word, u32 scale)
+{
+    s32 v = q / 65536, frac = ((q < 0 ? -q : q) % 65536) * 10 / 65536;
+    char buf[16];
+    u32 n = 0, i;
+    u32 av;
+    if (v < 0) { buf[n++] = '-'; av = (u32)(-(s64)v); }
+    else av = (u32)v;
+    if (!av) buf[n++] = '0';
+    else {
+        char tmp[12];
+        u32 k = 0, t = av;
+        while (t) { tmp[k++] = (char)('0' + t % 10); t /= 10; }
+        while (k) buf[n++] = tmp[--k];
+    }
+    buf[n++] = '.';
+    buf[n++] = (char)('0' + frac);
+    buf[n] = 0;
+    for (i = 0; i < n; i++)
+        __zq_draw_text(map, fb, x + i * 6 * scale, y,
+                       (const u8 *)&buf[i], 1, word, scale);
+}
+
+/* UTF-8 中文串绘制 (从 C 源码字面量直接取 3 字节码点, 查内嵌 16x16 字库).
+ * 只用整数, 无浮点/无 locale; 字库缺字时静默跳过. */
+static void __zq_cstr(struct iosys_map *map, const struct drm_framebuffer *fb,
+                      u32 x, u32 y, const char *s, u32 word)
+{
+    u32 cx = x;
+    const u8 *p = (const u8 *)s;
+    while (*p) {
+        u16 cp;
+        if (*p < 0x80) {
+            __zq_draw_text(map, fb, cx, y + 4, p, 1, word, 1);
+            cx += 6;
+            p++;
+        } else if ((p[0] & 0xe0) == 0xe0 && p[1] && p[2]) {
+            cp = (u16)(((u16)(p[0] & 0x0f) << 12) |
+                       ((u16)(p[1] & 0x3f) << 6) | (u16)(p[2] & 0x3f));
+            __zq_draw_cjk(map, fb, cx, y, cp, word);
+            cx += 16;
+            p += 3;
+        } else {
+            cx += 6;
+            p++;
+        }
+        if (cx >= fb->width) break;
     }
 }
 
@@ -1294,47 +1868,52 @@ static void __zq_loot_paint_sub(struct iosys_map *map,
     u32 border   = __zq_pixel(0xffffffff, fourcc);
     u32 bg       = __zq_pixel(0xff000000, fourcc);
     u32 r, c, maxs = __zq_sub_max_scroll(sub);
-    const char *title = (sub == __ZQ_SUB_AMMO) ? "AMMO SEL" : "ATT SEL";
+    const char *title = (sub == __ZQ_SUB_AMMO) ? "子弹单独绘制" : "配件单独绘制";
+    /* 2 列 x 6 行: 每格 162px 宽, 可完整显示 8 个汉字中文名 */
+    u32 cols = 2, cellw = 162, gap = 4, gridx = __ZQ_PANEL_X + 6;
 
     if (scroll > maxs) { scroll = maxs; WRITE_ONCE(__zq_sub_scroll, maxs); }
     __zq_box(map, fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
              __ZQ_PANEL_W, __ZQ_PANEL_H, bg, 1);
     __zq_box(map, fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
              __ZQ_PANEL_W, __ZQ_PANEL_H, border, 0);
-    __zq_draw_text(map, fb, __ZQ_PANEL_X + 6, __ZQ_PANEL_Y + 5,
-                   (const u8 *)title, strlen(title),
-                   __zq_pixel(0xffffff00, fourcc), 2);
-    /* 顶栏右侧: ALL / BACK 说明 */
-    __zq_draw_text(map, fb, __ZQ_PANEL_X + 230, __ZQ_PANEL_Y + 6,
-                   (const u8 *)"SWIPE+BK", 8, border, 1);
+    __zq_box(map, fb, __ZQ_PANEL_X + 2, __ZQ_PANEL_Y + 2,
+             __ZQ_PANEL_W - 4, __ZQ_TAB_H - 2, __zq_pixel(0xff3040c0, fourcc), 1);
+    __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 8, __ZQ_PANEL_Y + 5,
+                         title, __zq_pixel(0xffffff00, fourcc));
+    __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + __ZQ_PANEL_W - 72,
+                         __ZQ_PANEL_Y + 5, "<返回", __zq_pixel(0xffffffff, fourcc));
 
     for (r = 0; r < __ZQ_SUB_ROWS; r++) {
-        for (c = 0; c < __ZQ_COLS; c++) {
-            u32 idx = (scroll + r) * __ZQ_COLS + c;
-            u32 cx = __ZQ_GRID_X + c * (__ZQ_CELL_W + __ZQ_CELL_GAP);
+        for (c = 0; c < cols; c++) {
+            u32 idx = (scroll + r) * cols + c;
+            u32 cx = gridx + c * (cellw + gap);
             u32 cy = __ZQ_GRID_Y + r * __ZQ_ROW_H;
             const struct nova_loot_entry *e = __zq_sub_entry(sub, idx);
             u32 col = fill_off;
             if (e) {
                 if (__zq_sub_selected(sub, idx))
                     col = fill_on;
-                __zq_box(map, fb, cx, cy, __ZQ_CELL_W, __ZQ_ROW_H - 4, col, 1);
-                __zq_box(map, fb, cx, cy, __ZQ_CELL_W, __ZQ_ROW_H - 4, border, 0);
-                __zq_draw_text(map, fb, cx + 5, cy + 11,
-                               (const u8 *)e->tag, strlen(e->tag),
-                               __zq_pixel(0xffffffff, fourcc), 2);
+                __zq_box(map, fb, cx, cy, cellw, __ZQ_ROW_H - 4, col, 1);
+                __zq_box(map, fb, cx, cy, cellw, __ZQ_ROW_H - 4, border, 0);
+                __zq_draw_menu_label(map, fb, cx + 5, cy + 5,
+                                     e->zh ? e->zh : e->tag,
+                                     __zq_pixel(0xffffffff, fourcc));
             } else {
-                __zq_box(map, fb, cx, cy, __ZQ_CELL_W, __ZQ_ROW_H - 4,
+                __zq_box(map, fb, cx, cy, cellw, __ZQ_ROW_H - 4,
                          __zq_pixel(0xff181818, fourcc), 1);
             }
         }
     }
-    __zq_draw_text(map, fb, __ZQ_PANEL_X + 6,
-                   __ZQ_PANEL_Y + __ZQ_PANEL_H - 12,
-                   (const u8 *)"ROW", 3, __zq_pixel(0xff808080, fourcc), 1);
-    __zq_num(map, fb, __ZQ_PANEL_X + 30,
+    __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 6,
+                         __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "第",
+                         __zq_pixel(0xff808080, fourcc));
+    __zq_num(map, fb, __ZQ_PANEL_X + 26,
              __ZQ_PANEL_Y + __ZQ_PANEL_H - 12, (s32)(scroll + 1),
              __zq_pixel(0xff808080, fourcc), 1);
+    __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 38,
+                         __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "页 上下滑",
+                         __zq_pixel(0xff808080, fourcc));
 }
 static bool __zq_loot_touch_sub(int x, int y, int dy)
 {
@@ -1356,7 +1935,7 @@ static bool __zq_loot_touch_sub(int x, int y, int dy)
     /* 点标题区返回主菜单 */
     if ((u32)y < __ZQ_PANEL_Y + __ZQ_TAB_H &&
         (u32)x >= __ZQ_PANEL_X && (u32)x <= __ZQ_PANEL_X + __ZQ_PANEL_W) {
-        WRITE_ONCE(__zq_sub, __ZQ_SUB_NONE);
+        WRITE_ONCE(__zq_sub, __ZQ_SUB_GRP(1));
         WRITE_ONCE(__zq_sub_scroll, 0);
         return true;
     }
@@ -1365,11 +1944,11 @@ static bool __zq_loot_touch_sub(int x, int y, int dy)
         return false;
     if ((u32)x < __ZQ_GRID_X)
         return false;
-    c = (u32)(x - __ZQ_GRID_X) / (__ZQ_CELL_W + __ZQ_CELL_GAP);
+    c = (u32)(x - __ZQ_GRID_X) / (162 + 4);
     r = (u32)(y - __ZQ_GRID_Y) / __ZQ_ROW_H;
-    if (c >= __ZQ_COLS || r >= __ZQ_SUB_ROWS)
+    if (c >= 2 || r >= __ZQ_SUB_ROWS)
         return false;
-    idx = (scroll + r) * __ZQ_COLS + c;
+    idx = (scroll + r) * 2 + c;
     e = __zq_sub_entry(sub, idx);
     if (!e)
         return false;
@@ -1379,6 +1958,244 @@ static bool __zq_loot_touch_sub(int x, int y, int dy)
     } else {
         __na_lc_att_toggle(idx);
         __zq_cfg_set(43, 1);
+    }
+    return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* 分组子界面: 点主菜单功能名弹出, 内含完整开关与带数值的拖动滑条.       */
+/* ------------------------------------------------------------------ */
+static void __zq_slider_val_str(u32 cid, s32 v, char *out, u32 cap)
+{
+    u32 n = 0;
+    int neg = 0;
+    u32 av;
+    if (v < 0) { neg = 1; av = (u32)(-v); } else av = (u32)v;
+    /* Q16 值转小数显示 (初速/仰角/半径) */
+    if (cid == 103 || cid == 106 || cid == 109 || cid == 112 ||
+        cid == 120 || cid == 121 || cid == 122) {
+        u32 ip = av / 65536u, fp = (av % 65536u) * 10u / 65536u;
+        if (neg && n + 1 < cap) out[n++] = '-';
+        while (ip >= 10 && n + 1 < cap) { out[n++] = (char)('0' + ip % 10); ip /= 10; }
+        if (n + 1 < cap) out[n++] = (char)('0' + ip);
+        if (n + 2 < cap) { out[n++] = '.'; out[n++] = (char)('0' + fp); }
+    } else {
+        if (neg && n + 1 < cap) out[n++] = '-';
+        while (av >= 10 && n + 1 < cap) { out[n++] = (char)('0' + av % 10); av /= 10; }
+        if (n + 1 < cap) out[n++] = (char)('0' + av);
+    }
+    out[n] = 0;
+}
+
+static void __zq_slider_step(u32 cid, int dir)
+{
+    s32 v = __zq_cfg_get(cid);
+    s32 step = 1;
+    if (cid == 141 || cid == 143 || cid == 147) step = 10;
+    else if (cid == 103 || cid == 106 || cid == 109 || cid == 112 ||
+             cid == 120 || cid == 121 || cid == 122) step = 1000; /* Q16 0.015 */
+    v += dir * step;
+    if (cid == 59) { if (v < 1) v = 1; if (v > 3) v = 3; }
+    else if ((cid >= 50 && cid <= 52) || cid == 61 || cid == 101 ||
+             (cid >= 115 && cid <= 118)) { if (v < 0) v = 9; if (v > 9) v = 0; }
+    else if (cid == 88) { if (v < 25) v = 25; if (v > 200) v = 200; }
+    else if (cid == 103 || cid == 106 || cid == 109 || cid == 112) {
+        if (v < 1000) v = 1000; if (v > 3000) v = 3000;
+    }
+    else if (cid == 107 || cid == 110 || cid == 113) {
+        if (v < 1) v = 1; if (v > 120) v = 120;
+    }
+    else if (cid == 104) { if (v < 6) v = 6; if (v > NOVA_TRAIL_MAX) v = NOVA_TRAIL_MAX; }
+    else if (cid == 114) { if (v < 0) v = 0; if (v > 300) v = 300; }
+    else if (cid == 120) { if (v < 5000) v = 5000; if (v > 600000) v = 600000; }
+    else if (cid == 121) { if (v < 5000) v = 5000; if (v > 800000) v = 800000; }
+    else if (cid == 122) { if (v < 0) v = 0; if (v > 100000) v = 100000; }
+    else if (cid == 124) { if (v < 0) v = 0; if (v > 100) v = 100; }
+    else if (cid == 141) { if (v < 0) v = 0; if (v > 100) v = 100; }
+    else if (cid == 143) { if (v < 0) v = 0; if (v > 1000) v = 1000; }
+    else if (cid == 147) { if (v < 0) v = 0; if (v > 300) v = 300; }
+    else if ((cid >= 64 && cid <= 71) || cid == 48 || cid == 49) {
+        if (v < 0) v = 0; if (v > 100) v = 100;
+    }
+    __zq_cfg_set(cid, v);
+    if (cid >= 64 && cid <= 71) __zq_sync_aim_profile();
+}
+
+static u32 __zq_group_rows(u32 sub)
+{
+    u32 gid = sub - 1, n = 0, k;
+    for (k = 0; k < __ZQ_WIDGET_N_PUBG; k++)
+        if (__zq_widgets_pubg[k].page == (u8)(16 + gid)) n++;
+    return (n + __ZQ_COLS - 1) / __ZQ_COLS;
+}
+
+static const struct __zq_widget *__zq_group_widget(u32 sub, u32 idx)
+{
+    u32 gid = sub - 1, pos = 0, k;
+    for (k = 0; k < __ZQ_WIDGET_N_PUBG; k++) {
+        if (__zq_widgets_pubg[k].page != (u8)(16 + gid)) continue;
+        if (pos == idx) return &__zq_widgets_pubg[k];
+        pos++;
+    }
+    return NULL;
+}
+
+static void __zq_paint_group_sub(struct iosys_map *map,
+                                 const struct drm_framebuffer *fb, u32 fourcc)
+{
+    u32 sub = READ_ONCE(__zq_sub);
+    u32 scroll = READ_ONCE(__zq_sub_scroll);
+    u32 maxs = __zq_group_rows(sub) > __ZQ_SUB_ROWS ?
+               __zq_group_rows(sub) - __ZQ_SUB_ROWS : 0;
+    u32 on  = __zq_pixel(0xff00a000, fourcc);
+    u32 off = __zq_pixel(0xff303038, fourcc);
+    u32 sld = __zq_pixel(0xff3040a0, fourcc);
+    u32 bg  = __zq_pixel(0xff000000, fourcc);
+    u32 bd  = __zq_pixel(0xffffffff, fourcc);
+    u32 r, c, gi = sub - 1;
+    const char *title = "功能";
+    for (gi = 0; gi < __ZQ_WIDGET_N_PUBG; gi++)
+        if (__zq_widgets_pubg[gi].kind == __ZQ_W_GROUP &&
+            __zq_widgets_pubg[gi].cfg_id == sub - 1) {
+            title = __zq_widgets_pubg[gi].label;
+            break;
+        }
+    if (scroll > maxs) { scroll = maxs; WRITE_ONCE(__zq_sub_scroll, maxs); }
+    __zq_box(map, fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
+             __ZQ_PANEL_W, __ZQ_PANEL_H, bg, 1);
+    __zq_box(map, fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
+             __ZQ_PANEL_W, __ZQ_PANEL_H, bd, 0);
+    /* 顶栏: 分组中文名 + <返回 */
+    __zq_box(map, fb, __ZQ_PANEL_X + 2, __ZQ_PANEL_Y + 2,
+             __ZQ_PANEL_W - 4, __ZQ_TAB_H - 2, __zq_pixel(0xff3040c0, fourcc), 1);
+    __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 8, __ZQ_PANEL_Y + 5,
+                         title, __zq_pixel(0xffffff00, fourcc));
+    __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + __ZQ_PANEL_W - 72,
+                         __ZQ_PANEL_Y + 5, "<返回", __zq_pixel(0xffffffff, fourcc));
+    for (r = 0; r < __ZQ_SUB_ROWS; r++) {
+        for (c = 0; c < __ZQ_COLS; c++) {
+            u32 idx = (scroll + r) * __ZQ_COLS + c;
+            u32 cx = __ZQ_GRID_X + c * (__ZQ_CELL_W + __ZQ_CELL_GAP);
+            u32 cy = __ZQ_GRID_Y + r * __ZQ_ROW_H;
+            const struct __zq_widget *w = __zq_group_widget(sub, idx);
+            u32 fill = off;
+            s32 v = 0;
+            if (!w) {
+                __zq_box(map, fb, cx, cy, __ZQ_CELL_W, __ZQ_ROW_H - 4,
+                         __zq_pixel(0xff181818, fourcc), 1);
+                continue;
+            }
+            v = __zq_cfg_get(w->cfg_id);
+            if (w->kind == __ZQ_W_TOGGLE || w->kind == __ZQ_W_SUBATT ||
+                w->kind == __ZQ_W_SUBAMMO)
+                fill = v ? on : off;
+            else if (w->kind == __ZQ_W_SLIDER)
+                fill = sld;
+            __zq_box(map, fb, cx, cy, __ZQ_CELL_W, __ZQ_ROW_H - 4, fill, 1);
+            __zq_box(map, fb, cx, cy, __ZQ_CELL_W, __ZQ_ROW_H - 4, bd, 0);
+            if (w->kind == __ZQ_W_SLIDER) {
+                char vs[16];
+                __zq_slider_val_str(w->cfg_id, v, vs, sizeof(vs));
+                __zq_draw_menu_label(map, fb, cx + 3, cy + 1, w->label,
+                                     __zq_pixel(0xffffffff, fourcc));
+                __zq_cstr(map, fb, cx + 3, cy + 13, vs,
+                          __zq_pixel(0xffffff00, fourcc));
+            } else {
+                __zq_draw_menu_label(map, fb, cx + 4, cy + 5, w->label,
+                                     __zq_pixel(0xffffffff, fourcc));
+            }
+        }
+    }
+    __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 6,
+                         __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "第",
+                         __zq_pixel(0xff808080, fourcc));
+    __zq_num(map, fb, __ZQ_PANEL_X + 26,
+             __ZQ_PANEL_Y + __ZQ_PANEL_H - 12, (s32)(scroll + 1),
+             __zq_pixel(0xff808080, fourcc), 1);
+    __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 38,
+                         __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "页 上下滑",
+                         __zq_pixel(0xff808080, fourcc));
+}
+
+static bool __zq_touch_group_sub(int x, int y, int dy)
+{
+    u32 sub = READ_ONCE(__zq_sub);
+    u32 scroll = READ_ONCE(__zq_sub_scroll);
+    u32 idx, r, c, maxs;
+    const struct __zq_widget *w;
+    /* 顶栏返回 */
+    if ((u32)y < __ZQ_PANEL_Y + __ZQ_TAB_H &&
+        (u32)x >= __ZQ_PANEL_X && (u32)x <= __ZQ_PANEL_X + __ZQ_PANEL_W) {
+        WRITE_ONCE(__zq_sub, __ZQ_SUB_NONE);
+        WRITE_ONCE(__zq_sub_scroll, 0);
+        return true;
+    }
+    maxs = __zq_group_rows(sub) > __ZQ_SUB_ROWS ?
+           __zq_group_rows(sub) - __ZQ_SUB_ROWS : 0;
+    if (dy > 24 || dy < -24) {
+        if (dy < 0) WRITE_ONCE(__zq_sub_scroll, scroll < maxs ? scroll + 1 : maxs);
+        else        WRITE_ONCE(__zq_sub_scroll, scroll ? scroll - 1 : 0);
+        return true;
+    }
+    if ((u32)y < __ZQ_GRID_Y ||
+        (u32)y >= __ZQ_GRID_Y + __ZQ_SUB_ROWS * __ZQ_ROW_H ||
+        (u32)x < __ZQ_GRID_X) return false;
+    c = (u32)(x - __ZQ_GRID_X) / (__ZQ_CELL_W + __ZQ_CELL_GAP);
+    r = (u32)(y - __ZQ_GRID_Y) / __ZQ_ROW_H;
+    if (c >= __ZQ_COLS || r >= __ZQ_SUB_ROWS) return false;
+    idx = (scroll + r) * __ZQ_COLS + c;
+    w = __zq_group_widget(sub, idx);
+    if (!w) return false;
+    if (w->kind == __ZQ_W_SLIDER) {
+        /* 格子左半减、右半加; 若支持横向拖动以后可接入 */
+        int half = (int)((u32)(x - __ZQ_GRID_X) % (__ZQ_CELL_W + __ZQ_CELL_GAP));
+        __zq_slider_step(w->cfg_id, half >= __ZQ_CELL_W / 2 ? 1 : -1);
+        return true;
+    }
+    if (w->kind == __ZQ_W_SUBATT || w->kind == __ZQ_W_SUBAMMO) {
+        int cid = (int)w->cfg_id;
+        int nv = __zq_cfg_get(cid) ? 0 : 1;
+        __zq_cfg_set(cid, nv);
+        if (nv) {
+            if (cid == 41) {
+                if (__na_lc_att_set_mode && !__na_lc_att_mode())
+                    __na_lc_att_set_mode(1);
+                WRITE_ONCE(__zq_sub, __ZQ_SUB_ATT);
+            } else {
+                if (__na_lc_ammo_set_mode && !__na_lc_ammo_mode())
+                    __na_lc_ammo_set_mode(1);
+                WRITE_ONCE(__zq_sub, __ZQ_SUB_AMMO);
+            }
+            WRITE_ONCE(__zq_sub_scroll, 0);
+            if (!__zq_cfg_get(40)) __zq_cfg_set(40, 1);
+        } else {
+            WRITE_ONCE(__zq_sub, __ZQ_SUB_NONE);
+            if (cid == 41) {
+                if (__na_lc_att_set_mode) __na_lc_att_set_mode(0);
+                if (__na_lc_att_select_all) __na_lc_att_select_all();
+            } else {
+                if (__na_lc_ammo_set_mode) __na_lc_ammo_set_mode(0);
+                if (__na_lc_ammo_select_all) __na_lc_ammo_select_all();
+            }
+        }
+        return true;
+    }
+    /* 普通开关: 复用主菜单同一套副作用 (同步 aim/共享/自定义表/同步参数) */
+    {
+        int cid = (int)w->cfg_id;
+        int nv = __zq_cfg_get(cid) ? 0 : 1;
+        __zq_cfg_set(cid, nv);
+        if (cid == 5 || cid == 87) {
+            __zq_cfg_set(5, nv); __zq_cfg_set(87, nv);
+            if (__nh_set_enabled) __nh_set_enabled(nv);
+        } else if (cid == 12 && __na_set_aim_en) __na_set_aim_en(nv);
+        else if (cid == 13 && __na_set_recoil_en) __na_set_recoil_en(nv);
+        else if (cid == 40 && nv) {
+            __na_lc_att_select_all(); __na_lc_ammo_select_all();
+        } else if (cid == 62 || cid == 63)
+            __zq_load_custom((cid == 62) ? 0 : 1);
+        else if (cid >= 64 && cid <= 71)
+            __zq_sync_aim_profile();
     }
     return true;
 }
@@ -1496,9 +2313,9 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
     if (READ_ONCE(__zq_menu_open)) {
         /* 子页退出条件: 关掉 ATT/AMMO 总开关自动退回主菜单 */
         if (READ_ONCE(__zq_sub) == __ZQ_SUB_ATT && !__zq_cfg_get(41))
-            WRITE_ONCE(__zq_sub, __ZQ_SUB_NONE);
+            WRITE_ONCE(__zq_sub, __ZQ_SUB_GRP(1));
         if (READ_ONCE(__zq_sub) == __ZQ_SUB_AMMO && !__zq_cfg_get(42))
-            WRITE_ONCE(__zq_sub, __ZQ_SUB_NONE);
+            WRITE_ONCE(__zq_sub, __ZQ_SUB_GRP(1));
     }
     if (READ_ONCE(__zq_menu_open)) {
         u32 page = READ_ONCE(__zq_page) % __ZQ_VTABS;
@@ -1511,9 +2328,12 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
         u32 wn;
         widgets = __zq_cur_widgets(gid, &wn);
 
-        /* 配件/子弹逐项单选子页优先于主菜单绘制 (仅和平) */
+        /* 配件/子弹勾选页 / 功能分组子页优先于主菜单绘制 (仅和平) */
         if (gid == 1 && READ_ONCE(__zq_sub) != __ZQ_SUB_NONE) {
-            __zq_loot_paint_sub(&map[0], fb, fourcc);
+            if (__ZQ_SUB_IS_GRP(READ_ONCE(__zq_sub)))
+                __zq_paint_group_sub(&map[0], fb, fourcc);
+            else
+                __zq_loot_paint_sub(&map[0], fb, fourcc);
             goto after_menu;
         }
 
@@ -1531,10 +2351,8 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
                                    : __zq_pixel(0xff202020, fourcc);
             __zq_box(&map[0], fb, tx, ty, tabw - 4, __ZQ_TAB_H - 2, fill, 1);
             __zq_box(&map[0], fb, tx, ty, tabw - 4, __ZQ_TAB_H - 2, border, 0);
-            __zq_draw_text(&map[0], fb, tx + 6, ty + 6,
-                       (const u8 *)tabs[t],
-                       strlen(tabs[t]),
-                       __zq_pixel(0xffffffff, fourcc), 1);
+            __zq_draw_menu_label(&map[0], fb, tx + 6, ty + 4,
+                                 tabs[t], __zq_pixel(0xffffffff, fourcc));
         }
 
         /* grid: draw ALL visible cells (occupied bright / empty dim) so
@@ -1562,13 +2380,15 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
                     s32 v = __zq_cfg_get(w->cfg_id);
                     if (w->kind == __ZQ_W_TOGGLE)
                         fill = v ? on : off;
-                    else if (w->kind == __ZQ_W_PLUS || w->kind == __ZQ_W_MINUS)
+                    else if (w->kind == __ZQ_W_PLUS || w->kind == __ZQ_W_MINUS ||
+                             w->kind == __ZQ_W_SLIDER)
                         fill = __zq_pixel(0xff3030a0, fourcc);
+                    else if (w->kind == __ZQ_W_GROUP)
+                        fill = __zq_pixel(0xff4040a0, fourcc);
                     __zq_box(&map[0], fb, cx, cy, __ZQ_CELL_W, __ZQ_ROW_H - 4, fill, 1);
                     __zq_box(&map[0], fb, cx, cy, __ZQ_CELL_W, __ZQ_ROW_H - 4, border, 0);
-                    __zq_draw_text(&map[0], fb, cx + 6, cy + 12,
-                               (const u8 *)w->label, strlen(w->label),
-                               __zq_pixel(0xffffffff, fourcc), 2);
+                    __zq_draw_menu_label(&map[0], fb, cx + 6, cy + 6,
+                                         w->label, __zq_pixel(0xffffffff, fourcc));
                 }
             }
         }
@@ -1613,12 +2433,27 @@ after_menu:
                     bw = __zq_pixel(argb, fourcc);
                 }
 
-                /* BOX (id=2) : ##draw_box */
-                if (__zq_cfg_get(2) && bwpx >= 4 && bhpx >= 4)
+                /* 出掩体红色颜色增强 (cfg134): 不画骨骼, 红色填充增强 +
+                 * 从屏幕顶部中央延伸到敌人头部的红色射线 (横屏以屏幕中心为准). */
+                if (__ncfg_get_val && __ncfg_get_val(__NC_VISR) && t->visible) {
+                    u32 red = __zq_pixel(0xffff2020, fourcc);
+                    u32 hx = bx, hy = (nb > 0) ? __zq_fbits_to_px(&t->bones[0][1]) : top;
+                    u32 bwh = bwpx >= 4 ? bwpx : 16;
+                    u32 bhh = bhpx >= 4 ? bhpx : 24;
+                    __zq_box(&map[0], fb, bx - bwh / 2, top, bwh, bhh, red, 1);
+                    __zq_box(&map[0], fb, bx - bwh / 2 - 2, top - 2,
+                             bwh + 4, bhh + 4, red, 0);
+                    __zq_line(&map[0], fb, fb->width / 2, 0, hx, hy, red, 2);
+                }
+
+                /* BOX (id=2) : ##draw_box (VISR 开启且出掩体时让位给红增强框) */
+                if (__zq_cfg_get(2) && bwpx >= 4 && bhpx >= 4 &&
+                    !(__ncfg_get_val && __ncfg_get_val(__NC_VISR) && t->visible))
                     __zq_box(&map[0], fb, bx - bwpx / 2, top, bwpx, bhpx, bw, 0);
 
-                /* SKELETON (id=1) : ##draw_bone (raw float bits -> int px) */
-                if (__zq_cfg_get(1) && nb >= 2) {
+                /* SKELETON (id=1) : ##draw_bone (出掩体时不画骨骼) */
+                if (__zq_cfg_get(1) && nb >= 2 &&
+                    !(__ncfg_get_val && __ncfg_get_val(__NC_VISR) && t->visible)) {
                     for (ei = 0; ei < 15; ei++) {
                         u8 a = __zq_bone_edges[ei][0];
                         u8 b = __zq_bone_edges[ei][1];
@@ -1664,11 +2499,11 @@ after_menu:
                              (top > 18) ? top - 18 : top, t->armor,
                              __zq_pixel(0xff00c0ff, fourcc), 1);
 
-                /* WEAPON (id=9) : ##draw_weapon_txt */
-                if (__zq_cfg_get(9) && t->weapon[0])
-                    __zq_draw_utf16(&map[0], fb, bx - 20, by + bhpx / 2 + 12,
-                                t->weapon, 24,
-                                __zq_pixel(0xffffc000, fourcc));
+                /* WEAPON (id=9) : 手持武器用图片(16x9 剪影)显示, 不显示文字.
+                 * 有图标 id 时画图标; 未识别武器不画文字, 保持纯图片语义. */
+                if (__zq_cfg_get(9) && t->wimg_id)
+                    __zq_wicon(&map[0], fb, bx - 8, by + bhpx / 2 + 12,
+                               t->wimg_id, __zq_pixel(0xffffc000, fourcc));
 
                 /* TEAM (id=10) : ##draw_team, small color dot above head */
                 if (__zq_cfg_get(10))
@@ -1735,16 +2570,43 @@ after_menu:
     if (__na_get_loot_snap && __na_lc_should_draw && __zq_cfg_get(40)) {
         struct nova_loot_snap *ls = __na_get_loot_snap();
         if (ls && ls->n > 0) {
-            int li;
+            int li, pass;
+            /* 两遍绘制: pass0 普通物资, pass1 珍贵物资.
+             * 珍贵物资后画, 层级高于普通物资, 重叠时不被普通物资遮挡. */
+            for (pass = 0; pass < 2; pass++)
             for (li = 0; li < ls->n && li < NOVA_LOOT_MAX; li++) {
                 const struct nova_loot_item *it = &ls->item[li];
-                u32 lx = __zq_fbits_to_px(&it->bx);
-                u32 ly = __zq_fbits_to_px(&it->by);
+                u32 lx, ly;
+                if (!!(it->flags & 8u) != pass)
+                    continue;
+                lx = __zq_fbits_to_px(&it->bx);
+                ly = __zq_fbits_to_px(&it->by);
                 if (!__na_lc_should_draw(it->item_id, it->category))
                     continue;
-                if (__ncfg_get_val(__NC_LSTD) > 0 &&
-                    it->dist_m > __ncfg_get_val(__NC_LSTD))
+                /* 珍贵物资独立距离上限 (cfg143, 0=不限); 调试可调 */
+                if (it->flags & 8u) {
+                    s32 rmax = __zq_cfg_get(__NC_RLIST_DIST);
+                    if (rmax > 0 && it->dist_m > rmax) continue;
+                }
+                /* 盒子最远 100m, 空投无限制; 其余沿用全局 LSTD */
+                if (it->category == NOVA_LC_BOX) {
+                    if (it->dist_m > 100) continue;
+                } else if (it->category != NOVA_LC_AIRDROP &&
+                           !(it->flags & 8u) &&
+                           __ncfg_get_val(__NC_LSTD) > 0 &&
+                           it->dist_m > __ncfg_get_val(__NC_LSTD)) {
                     continue;
+                }
+                /* 盒子/空投物资远程预览 (cfg129, bit2) */
+                if (__ncfg_get_val && __ncfg_get_val(__NC_BPREV) &&
+                    (it->flags & 4u)) {
+                    u32 pc = __zq_pixel(0xffffd000, fourcc);
+                    __zq_box(&map[0], fb, lx - 4, ly - 4, 10, 10, pc, 0);
+                    if (it->name[0])
+                        __zq_draw_text(&map[0], fb, lx + 8, ly - 10,
+                                       (const u8 *)it->name, strlen(it->name),
+                                       pc, 1);
+                }
                 __zq_box(&map[0], fb, lx - 2, ly - 2, 6, 6,
                          __zq_pixel(it->color, fourcc), 1);
                 if (it->name[0])
@@ -1753,9 +2615,41 @@ after_menu:
                                    strlen(it->name),
                                    __zq_pixel(it->color, fourcc),
                                    (u32)__ncfg_get_val(__NC_TXTZ));
+                /* 珍贵物资屏幕位置标注: 名称 + 距离(m) (cfg142, 默认开) */
+                if ((it->flags & 8u) && __zq_cfg_get(__NC_RLIST_MK)) {
+                    u32 mc = __zq_pixel(it->color, fourcc);
+                    __zq_box(&map[0], fb, lx - 5, ly - 5, 12, 12, mc, 0);
+                    __zq_num(&map[0], fb, lx + 6 + 6 * (u32)strlen(it->name) + 4,
+                             ly - 6, it->dist_m, mc, 1);
+                    if (__zq_cfg_get(__NC_RLIST_DBG)) {
+                        __zq_cstr(&map[0], fb, lx + 6, ly + 12, "DIST", mc);
+                        __zq_num(&map[0], fb, lx + 36, ly + 12,
+                                 __zq_cfg_get(__NC_RLIST_DIST), mc, 1);
+                    }
+                }
+                /* 空投打开状态 / 超体金叉是否已打开 (cfg130/131), 未打开显示 NO */
+                if (__ncfg_get_val(__NC_AOPEN) &&
+                    it->category == NOVA_LC_AIRDROP)
+                    __zq_cstr(&map[0], fb, lx + 6, ly + 8,
+                              (it->flags & 1u) ? "OPEN" : "NO",
+                              __zq_pixel((it->flags & 1u) ? 0xffff8020 : 0xff80ff80,
+                                         fourcc));
+                if (__ncfg_get_val(__NC_GCROSS) &&
+                    it->category == NOVA_LC_GOLD)
+                    __zq_cstr(&map[0], fb, lx + 6, ly + 8,
+                              (it->flags & 2u) ? "GOLD-OPEN" : "GOLD-NO",
+                              __zq_pixel((it->flags & 2u) ? 0xffffd000 : 0xff80ff80,
+                                         fourcc));
             }
         }
     }
+
+    /* v4 珍贵物资竖列表 (空投枪/特殊弹/信号枪/金叉/空投箱, 安在物资绘制里) */
+    if (__zq_cfg_get(__NC_RLIST) && __na_get_loot_snap)
+        __zq_rare_list_paint(&map[0], fb, fourcc);
+
+    /* v5 敌人掐投掷物预警: 最后绘制, 层级高于普通/稀有物资, 不被遮挡 */
+    __zq_pin_warn_paint(&map[0], fb, fourcc);
 
     /* 喷子闪镜两个自定义触摸区可视化 (QSV=98 默认开, QSB/QFB 抓取时实时跟随):
      * 青色 = 开镜键区 (QSX/QSY), 橙红色 = 开火键区 (QFX/QFY);
@@ -1809,6 +2703,71 @@ after_menu:
     /* SHARE radar (id=5 / cfg87) : 异地共享雷达 + IPv6 peer dots */
     if (__zq_cfg_get(5))
         __zq_radar(&map[0], fb, fourcc);
+
+    /* 灵动岛 + 投掷物预测 (仅和平精英 gid=1) */
+    {
+        int gid = __na_game_id ? __na_game_id() : 1;
+        if (gid == 1) {
+            if (__ncfg_get_val && __ncfg_get_val(__NC_ISLAND))
+                __zq_island_paint(&map[0], fb, fourcc);
+            if (__ncfg_get_val && __ncfg_get_val(__NC_THROW))
+                __zq_throw_paint(&map[0], fb, fourcc);
+        }
+    }
+
+    /* v3 绘制: 载具 / 安全区 / 空投与金叉状态 (按各自 cfg 开关, 零偏移不画) */
+    if (__ncfg_get_val && __ncfg_get_val(__NC_VEH) && __na_get_vehicle_snap) {
+        struct nova_vehicle_snap *vs = __na_get_vehicle_snap();
+        if (vs && vs->n > 0) {
+            s32 cx = (s32)(fb->width / 2), cy = (s32)(fb->height / 2);
+            int vi;
+            for (vi = 0; vi < vs->n && vi < NOVA_VEHICLE_MAX; vi++) {
+                const struct nova_vehicle_item *v = &vs->item[vi];
+                u32 vx = __zq_fbits_to_px(&v->bx), vy = __zq_fbits_to_px(&v->by);
+                s32 dd = cx - (s32)vx, ee = cy - (s32)vy;
+                u32 near = (s32)(dd * dd + ee * ee) < 360000 ? 1u : 0u; /* 准星600px内放大 */
+                u32 col = __zq_pixel(0xff40e0ff, fourcc);
+                u32 box = near ? 26u : 12u;
+                u32 tx = vx + box / 2 + 4, sc = near ? 2 : 1;
+                __zq_box(&map[0], fb, vx - box / 2, vy - box / 2, box, box, col, 0);
+                if (v->name[0])
+                    __zq_draw_text(&map[0], fb, tx, vy - 14,
+                                   (const u8 *)v->name, strlen(v->name), col, sc);
+                __zq_num(&map[0], fb, tx, vy - 2, v->dist_m, col, sc);
+                __zq_cstr(&map[0], fb, tx, vy + 10, "HP", col);
+                __zq_num(&map[0], fb, tx + 16, vy + 10, v->hp, col, 1);
+                __zq_cstr(&map[0], fb, tx, vy + 22, "FUEL", col);
+                __zq_num(&map[0], fb, tx + 32, vy + 22, v->fuel, col, 1);
+            }
+        }
+    }
+    if (__ncfg_get_val && __ncfg_get_val(__NC_ZONE) && __na_get_zone_snap) {
+        struct nova_zone_snap *zs = __na_get_zone_snap();
+        if (zs && zs->n > 0) {
+            int zi;
+            for (zi = 0; zi < zs->n && zi < NOVA_ZONE_MAX; zi++) {
+                const struct nova_zone_circle *c = &zs->c[zi];
+                u32 col = __zq_pixel(c->phase ? 0xff00a0ff : 0xff2060ff, fourcc);
+                /* 相对雷达中心按比例画圈(世界 cm -> 雷达像素, 无偏移校准时 n=0) */
+                u32 rpx = (u32)(c->r / 200);
+                if (rpx > 4 && rpx < 400)
+                    __zq_radar_ring(&map[0], fb, fb->width / 2, fb->height / 2,
+                                    rpx, col);
+            }
+        }
+    }
+    if (__ncfg_get_val && __na_get_extra_snap) {
+        struct nova_extra_snap *ex = __na_get_extra_snap();
+        if (ex && (__ncfg_get_val(__NC_AOPEN) || __ncfg_get_val(__NC_GCROSS))) {
+            u32 ty = 34;
+            if (__ncfg_get_val(__NC_AOPEN) && ex->airdrop_open)
+                __zq_cstr(&map[0], fb, 16, ty, "AIRDROP OPEN",
+                          __zq_pixel(0xffff8020, fourcc));
+            if (__ncfg_get_val(__NC_GCROSS) && ex->gold_cross)
+                __zq_cstr(&map[0], fb, 16, ty + 16, "GOLD OPEN",
+                          __zq_pixel(0xffffd000, fourcc));
+        }
+    }
 
     /* 巡查预警 (cfg86): 只读启发式, 顶部黄条提示, 零日志 */
     if (__ncfg_get_val && __ncfg_get_val(__NC_PATROL) && __na_patrol_alert)
@@ -2007,6 +2966,119 @@ static int __zq_tx[__ZQ_SLOTS], __zq_ty[__ZQ_SLOTS];
 static int __zq_slot;
 static unsigned long __zq_touch_active;   /* bit0 = a finger is down */
 
+/* 珍贵物资竖列表的拖拽/缩放编辑态 (仅未固定时生效, 固定后完全透传游戏):
+ * 0=空闲 1=拖动整体 2=右下角拖大小. __zq_rl_* 与 cfg137..140 同步. */
+#define __ZQ_RL_MIN_W  240
+#define __ZQ_RL_MIN_H  160
+#define __ZQ_RL_EDGE   48
+static int __zq_rl_drag;
+static int __zq_rl_ox, __zq_rl_oy;
+static int __zq_rl_x, __zq_rl_y;
+static int __zq_rl_w, __zq_rl_h;
+
+static void __zq_rl_geom(struct iosys_map *map, const struct drm_framebuffer *fb)
+{
+    u32 w = fb->width, h = fb->height;
+    int x = __zq_cfg_get(__NC_RLIST_X);
+    int y = __zq_cfg_get(__NC_RLIST_Y);
+    int lw = __zq_cfg_get(__NC_RLIST_W);
+    int lh = __zq_cfg_get(__NC_RLIST_H);
+    (void)map;
+    if (lw < __ZQ_RL_MIN_W) lw = (int)(w * 38 / 100);   /* 默认右侧 38% 宽 */
+    if (lw < __ZQ_RL_MIN_W) lw = __ZQ_RL_MIN_W;
+    if (lw > (int)w - 16) lw = (int)w - 16;
+    if (lh < __ZQ_RL_MIN_H) lh = (int)(h * 22 / 100);   /* 默认顶部下方 22% 高 */
+    if (lh < __ZQ_RL_MIN_H) lh = __ZQ_RL_MIN_H;
+    if (lh > (int)h - 60) lh = (int)h - 60;
+    if (x <= 0) x = (int)w - lw - 12;                   /* 默认靠右 */
+    if (x < 4) x = 4;
+    if (x + lw > (int)w - 4) x = (int)w - lw - 4;
+    if (y <= 0) y = 60;                                 /* 默认灵动岛下方 */
+    if (y < 4) y = 4;
+    if (y + lh > (int)h - 4) y = (int)h - lh - 4;
+    __zq_rl_x = x; __zq_rl_y = y;
+    __zq_rl_w = lw; __zq_rl_h = lh;
+}
+
+static int __zq_rl_begin(int x, int y)
+{
+    int mx, my;
+    __zq_rl_drag = 0;
+    if (!__zq_cfg_get(__NC_RLIST) || __zq_cfg_get(__NC_RLIST_FX))
+        return 0;
+    /* 无 fb 上下文时按当前屏幕尺寸推算默认几何 */
+    {
+        u32 w = READ_ONCE(__zq_fb_w), h = READ_ONCE(__zq_fb_h);
+        int lw = __zq_cfg_get(__NC_RLIST_W);
+        int lh = __zq_cfg_get(__NC_RLIST_H);
+        int gx = __zq_cfg_get(__NC_RLIST_X);
+        int gy = __zq_cfg_get(__NC_RLIST_Y);
+        if (w < 100 || h < 100) return 0;
+        if (lw < __ZQ_RL_MIN_W) lw = (int)(w * 38 / 100);
+        if (lw < __ZQ_RL_MIN_W) lw = __ZQ_RL_MIN_W;
+        if (lw > (int)w - 16) lw = (int)w - 16;
+        if (lh < __ZQ_RL_MIN_H) lh = (int)(h * 22 / 100);
+        if (lh < __ZQ_RL_MIN_H) lh = __ZQ_RL_MIN_H;
+        if (lh > (int)h - 60) lh = (int)h - 60;
+        if (gx <= 0) gx = (int)w - lw - 12;
+        if (gx < 4) gx = 4;
+        if (gx + lw > (int)w - 4) gx = (int)w - lw - 4;
+        if (gy <= 0) gy = 60;
+        if (gy < 4) gy = 4;
+        if (gy + lh > (int)h - 4) gy = (int)h - lh - 4;
+        __zq_rl_x = gx; __zq_rl_y = gy;
+        __zq_rl_w = lw; __zq_rl_h = lh;
+    }
+    mx = __zq_rl_x + __zq_rl_w;
+    my = __zq_rl_y + __zq_rl_h;
+    if (x >= mx - __ZQ_RL_EDGE && y >= my - __ZQ_RL_EDGE &&
+        x <= mx + __ZQ_RL_EDGE && y <= my + __ZQ_RL_EDGE) {
+        __zq_rl_drag = 2;                    /* 右下角 -> 缩放 */
+    } else if (x >= __zq_rl_x && x <= mx &&
+               y >= __zq_rl_y && y <= my) {
+        __zq_rl_drag = 1;                    /* 框内 -> 拖动 */
+    } else {
+        return 0;
+    }
+    __zq_rl_ox = x - __zq_rl_x;
+    __zq_rl_oy = y - __zq_rl_y;
+    return 1;
+}
+
+static void __zq_rl_move(int x, int y)
+{
+    int w = (int)READ_ONCE(__zq_fb_w), h = (int)READ_ONCE(__zq_fb_h);
+    if (!__zq_rl_drag || __zq_cfg_get(__NC_RLIST_FX))
+        return;
+    if (__zq_rl_drag == 1) {
+        int nx = x - __zq_rl_ox, ny = y - __zq_rl_oy;
+        if (nx < 4) nx = 4;
+        if (ny < 4) ny = 4;
+        if (nx + __zq_rl_w > w - 4) nx = w - __zq_rl_w - 4;
+        if (ny + __zq_rl_h > h - 4) ny = h - __zq_rl_h - 4;
+        __zq_rl_x = nx; __zq_rl_y = ny;
+    } else if (__zq_rl_drag == 2) {
+        int nw = x - __zq_rl_x, nh = y - __zq_rl_y;
+        if (nw < __ZQ_RL_MIN_W) nw = __ZQ_RL_MIN_W;
+        if (nh < __ZQ_RL_MIN_H) nh = __ZQ_RL_MIN_H;
+        if (__zq_rl_x + nw > w - 4) nw = w - 4 - __zq_rl_x;
+        if (__zq_rl_y + nh > h - 4) nh = h - 4 - __zq_rl_y;
+        __zq_rl_w = nw; __zq_rl_h = nh;
+    }
+}
+
+static int __zq_rl_end(void)
+{
+    if (!__zq_rl_drag)
+        return 0;
+    __zq_cfg_set(__NC_RLIST_X, __zq_rl_x);
+    __zq_cfg_set(__NC_RLIST_Y, __zq_rl_y);
+    __zq_cfg_set(__NC_RLIST_W, __zq_rl_w);
+    __zq_cfg_set(__NC_RLIST_H, __zq_rl_h);
+    __zq_rl_drag = 0;
+    return 1;
+}
+
 /* Map a raw touch coordinate into fb coordinates according to rotation.
  * Assumption: when rot==0 touch axes and fb axes coincide. Other rotations
  * are best-effort and MUST be verified on device (see design doc). */
@@ -2194,6 +3266,8 @@ static void __zq_touch_down_mark(void)
     __zq_dn_x = x;
     __zq_dn_y = y;
     WRITE_ONCE(__zq_dn_valid, 1);
+    if (__zq_rl_begin(x, y))         /* 珍贵物资列表: 拖动/缩放 (未固定时) */
+        return;
     __zq_qs_on_fire(x, y);           /* 喷子开火 -> 虚拟点一下开镜键 (闪镜) */
 
     /* MAIM: 按下技能键即零延迟吸附到最近可见预判敌人坐标, 按住期间实时跟随,
@@ -2281,6 +3355,13 @@ static bool __zq_on_touch_up(void)
         dy = have_dn ? y - __zq_dn_y : 0;
     }
 
+    /* 子界面优先接管触摸: 分组子界面 vs 配件/子弹逐项勾选页 */
+    if (gid == 1 && READ_ONCE(__zq_sub) != __ZQ_SUB_NONE) {
+        if (__ZQ_SUB_IS_GRP(READ_ONCE(__zq_sub)))
+            return __zq_touch_group_sub(x, y, dy);
+        return __zq_loot_touch_sub(x, y, dy);
+    }
+
     /* vertical swipe inside panel -> scroll one row per gesture */
     if ((dy > 24 || dy < -24) &&
         ((dy > 0 ? dy : -dy) > (dx > 0 ? dx : -dx))) {
@@ -2294,10 +3375,6 @@ static bool __zq_on_touch_up(void)
         }
         return true;
     }
-
-    /* 配件/子弹逐项单选子页优先接管触摸 */
-    if (gid == 1 && READ_ONCE(__zq_sub) != __ZQ_SUB_NONE)
-        return __zq_loot_touch_sub(x, y, dy);
 
     /* tap on tab bar -> switch page */
     if ((u32)y >= __ZQ_PANEL_Y + 2 &&
@@ -2321,6 +3398,12 @@ static bool __zq_on_touch_up(void)
         return false;                       /* empty cell / outside: pass through */
 
     switch (widgets[idx].kind) {
+    case __ZQ_W_GROUP: {
+        u32 g = widgets[idx].cfg_id;
+        WRITE_ONCE(__zq_sub, __ZQ_SUB_GRP(g));
+        WRITE_ONCE(__zq_sub_scroll, 0);
+        return true;
+    }
     case __ZQ_W_TOGGLE: {
         int cid = (int)widgets[idx].cfg_id;
         int nv = __zq_cfg_get(cid) ? 0 : 1;
@@ -2358,30 +3441,6 @@ static bool __zq_on_touch_up(void)
             __na_lc_att_select_all();
             __na_lc_ammo_select_all();
         }
-        else if (cid == 41) {                /* ATT -> 配件类别 -> 逐项单选子页 */
-            if (nv && __na_lc_att_set_mode) {
-                if (!__na_lc_att_mode()) __na_lc_att_set_mode(1);
-                WRITE_ONCE(__zq_sub, __ZQ_SUB_ATT);
-                WRITE_ONCE(__zq_sub_scroll, 0);
-                if (!__zq_cfg_get(40)) __zq_cfg_set(40, 1);
-            } else if (!nv) {
-                WRITE_ONCE(__zq_sub, __ZQ_SUB_NONE);
-                if (__na_lc_att_set_mode) __na_lc_att_set_mode(0);
-                if (__na_lc_att_select_all) __na_lc_att_select_all();
-            }
-        }
-        else if (cid == 42) {                /* AMMO -> 子弹类别 -> 逐项单选子页 */
-            if (nv && __na_lc_ammo_set_mode) {
-                if (!__na_lc_ammo_mode()) __na_lc_ammo_set_mode(1);
-                WRITE_ONCE(__zq_sub, __ZQ_SUB_AMMO);
-                WRITE_ONCE(__zq_sub_scroll, 0);
-                if (!__zq_cfg_get(40)) __zq_cfg_set(40, 1);
-            } else if (!nv) {
-                WRITE_ONCE(__zq_sub, __ZQ_SUB_NONE);
-                if (__na_lc_ammo_set_mode) __na_lc_ammo_set_mode(0);
-                if (__na_lc_ammo_select_all) __na_lc_ammo_select_all();
-            }
-        }
         /* cfg62/63: 从 /data/local/tmp/nova_cfg.txt 加载自定义物资/类名锁列表 */
         else if (cid == 62 || cid == 63)
             __zq_load_custom((cid == 62) ? 0 : 1);
@@ -2397,8 +3456,17 @@ static bool __zq_on_touch_up(void)
             s32 v = __zq_cfg_get(59);
             if (v > 3) __zq_cfg_set(59, 3);
         }
+        if (widgets[idx].cfg_id == 124) {          /* GGN 0..100 */
+            s32 v = __zq_cfg_get(124);
+            if (v > 100) __zq_cfg_set(124, 100);
+        }
         if (widgets[idx].cfg_id >= 50 && widgets[idx].cfg_id <= 52) {
             s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /* 颜色 0..9 */
+            if (v > 9) __zq_cfg_set(widgets[idx].cfg_id, 0);
+        }
+        if (widgets[idx].cfg_id == 101 ||
+            (widgets[idx].cfg_id >= 115 && widgets[idx].cfg_id <= 118)) {
+            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /* 灵动岛/投掷物配色 0..9 */
             if (v > 9) __zq_cfg_set(widgets[idx].cfg_id, 0);
         }
         if (widgets[idx].cfg_id == 61) {          /* LCOL 0..9 (9=物品原色) */
@@ -2408,6 +3476,54 @@ static bool __zq_on_touch_up(void)
         if (widgets[idx].cfg_id == 88) {          /* 共享雷达半径 25..200m */
             s32 v = __zq_cfg_get(88);
             if (v > 200) __zq_cfg_set(88, 200);
+        }
+        if (widgets[idx].cfg_id == 103 || widgets[idx].cfg_id == 106 ||
+            widgets[idx].cfg_id == 109 || widgets[idx].cfg_id == 112) {
+            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /* 半径 Q16 米 1..30m */
+            if (v > 3000) __zq_cfg_set(widgets[idx].cfg_id, 3000);
+        }
+        if (widgets[idx].cfg_id == 107 || widgets[idx].cfg_id == 110 ||
+            widgets[idx].cfg_id == 113) {
+            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /* 持续秒数 1..120 */
+            if (v > 120) __zq_cfg_set(widgets[idx].cfg_id, 120);
+        }
+        if (widgets[idx].cfg_id == 104) {          /* 轨迹采样点 6..32 */
+            s32 v = __zq_cfg_get(104);
+            if (v > NOVA_TRAIL_MAX) __zq_cfg_set(104, NOVA_TRAIL_MAX);
+        }
+        if (widgets[idx].cfg_id == 114) {          /* 投掷物显示距离 0..300m */
+            s32 v = __zq_cfg_get(114);
+            if (v > 300) __zq_cfg_set(114, 300);
+        }
+        if (widgets[idx].cfg_id == 120) {          /* 预测初速 Q16 m/s 5..60 */
+            s32 v = __zq_cfg_get(120);
+            if (v > 600000) __zq_cfg_set(120, 600000);
+        }
+        if (widgets[idx].cfg_id == 121) {          /* 预测仰角 Q16 度 5..80 */
+            s32 v = __zq_cfg_get(121);
+            if (v > 800000) __zq_cfg_set(121, 800000);
+        }
+        if (widgets[idx].cfg_id == 122) {          /* 预测飞行时长 Q16 秒 0.5..10 */
+            s32 v = __zq_cfg_get(122);
+            if (v > 100000) __zq_cfg_set(122, 100000);
+        }
+        if (widgets[idx].cfg_id == 141) {   /* RLBG 背景深度 0..100 (每次+10) */
+            s32 v = __zq_cfg_get(141);
+            v = (v / 10 + 1) * 10;
+            if (v > 100) v = 0;
+            __zq_cfg_set(141, v);
+        }
+        if (widgets[idx].cfg_id == 143) {   /* RLIST_DIST 0..1000m, 每次+10, 0=不限 */
+            s32 v = __zq_cfg_get(143);
+            v += 10;
+            if (v > 1000) v = 0;
+            __zq_cfg_set(143, v);
+        }
+        if (widgets[idx].cfg_id == 147) {   /* 掐雷预警距离 0..300m, 每次+10, 0=不限 */
+            s32 v = __zq_cfg_get(147);
+            v += 10;
+            if (v > 300) v = 0;
+            __zq_cfg_set(147, v);
         }
         if (widgets[idx].cfg_id >= 64 && widgets[idx].cfg_id <= 71)
             __zq_sync_aim_profile();
@@ -2427,6 +3543,36 @@ static bool __zq_on_touch_up(void)
             __zq_cfg_set(widgets[idx].cfg_id, 9);
         if (widgets[idx].cfg_id == 61 && __zq_cfg_get(61) < 0) __zq_cfg_set(61, 9);
         if (widgets[idx].cfg_id == 88 && __zq_cfg_get(88) < 25) __zq_cfg_set(88, 25);
+        if (widgets[idx].cfg_id == 101 ||
+            (widgets[idx].cfg_id >= 115 && widgets[idx].cfg_id <= 118)) {
+            if (__zq_cfg_get(widgets[idx].cfg_id) < 0)
+                __zq_cfg_set(widgets[idx].cfg_id, 9);
+        }
+        if (widgets[idx].cfg_id == 104 && __zq_cfg_get(104) < 6) __zq_cfg_set(104, 6);
+        if (widgets[idx].cfg_id == 124 && __zq_cfg_get(124) < 0) __zq_cfg_set(124, 0);
+        if (widgets[idx].cfg_id == 107 ||
+            widgets[idx].cfg_id == 110 ||
+            widgets[idx].cfg_id == 113)
+            if (__zq_cfg_get(widgets[idx].cfg_id) < 1)
+                __zq_cfg_set(widgets[idx].cfg_id, 1);
+        if (widgets[idx].cfg_id == 141) {   /* RLBG 背景深度 100..0 (每次-10) */
+            s32 v = __zq_cfg_get(141);
+            v = ((v + 9) / 10 - 1) * 10;
+            if (v < 0) v = 100;
+            __zq_cfg_set(141, v);
+        }
+        if (widgets[idx].cfg_id == 143) {   /* RLIST_DIST 1000..0, 每次-10, 0=不限 */
+            s32 v = __zq_cfg_get(143);
+            v -= 10;
+            if (v < 0) v = 1000;
+            __zq_cfg_set(143, v);
+        }
+        if (widgets[idx].cfg_id == 147) {   /* 掐雷预警距离 300..0, 每次-10, 0=不限 */
+            s32 v = __zq_cfg_get(147);
+            v -= 10;
+            if (v < 0) v = 300;
+            __zq_cfg_set(147, v);
+        }
         if (widgets[idx].cfg_id >= 64 && widgets[idx].cfg_id <= 71)
             __zq_sync_aim_profile();
         if (widgets[idx].cfg_id == 22) {     /* SCL- 地图比例缩小 */
@@ -2462,7 +3608,9 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
         if (code == ABS_MT_POSITION_X || code == ABS_X) {
             if (__zq_slot >= 0 && __zq_slot < __ZQ_SLOTS) {
                 __zq_tx[__zq_slot] = value;   /* wait for Y before marking */
-                if (__zq_moba_gesture && __zq_avtr_on)
+                if (__zq_rl_drag)
+                    __zq_rl_move(value, __zq_ty[__zq_slot]);
+                else if (__zq_moba_gesture && __zq_avtr_on)
                     __zq_avtr_move(value, __zq_ty[__zq_slot]);
                 else if (__zq_cfg_get(91) || __zq_cfg_get(95)) {
                     int cx = value, cy = __zq_ty[__zq_slot];
@@ -2475,7 +3623,9 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
         if (code == ABS_MT_POSITION_Y || code == ABS_Y) {
             if (__zq_slot >= 0 && __zq_slot < __ZQ_SLOTS) {
                 __zq_ty[__zq_slot] = value;
-                if (__zq_moba_gesture && __zq_avtr_on)
+                if (__zq_rl_drag)
+                    __zq_rl_move(__zq_tx[__zq_slot], value);
+                else if (__zq_moba_gesture && __zq_avtr_on)
                     __zq_avtr_move(__zq_tx[__zq_slot], value);
                 else if (__zq_cfg_get(91) || __zq_cfg_get(95)) {
                     int cx = __zq_tx[__zq_slot], cy = value;
@@ -2488,6 +3638,8 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
         }
         if (code == ABS_MT_TRACKING_ID && value < 0) {
             bool hit;
+            if (__zq_rl_end())
+                return true;            /* 列表拖动/缩放手势吞掉, 不误触游戏 */
             if (__zq_cfg_get(91) || __zq_cfg_get(95)) {
                 __zq_qs_cal_done();
                 return true;            /* 校准手势吞掉, 不误触游戏 */
@@ -2514,6 +3666,8 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
             }
             {   /* value == 0 -> touch up */
                 bool hit;
+                if (__zq_rl_end())
+                    return true;
                 if (__zq_cfg_get(91) || __zq_cfg_get(95)) {
                     __zq_qs_cal_done();
                     return true;

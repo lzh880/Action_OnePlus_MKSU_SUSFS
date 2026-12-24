@@ -67,10 +67,16 @@ struct nova_cfg_store {
 /* 调色板: 索引由菜单 +/- 循环, ARGB 低 24 位有效 */
 extern const u32 __ncfg_palette[NOVA_PALETTE_N];
 
-/* nova_cfg.c 导出 (全部 weak-callable 兼容精简构建) */
-struct nova_cfg_store *__ncfg_get(void);
-s32  __ncfg_get_val(u32 id);
-void __ncfg_set_val(u32 id, s32 v);
+/* nova_cfg.c 导出 (全部 weak-callable 兼容精简构建;
+ * 必须与 nova_draw.c 的 weak 声明一致, 否则 if(__ncfg_get_val) 触发 -Wpointer-bool-conversion) */
+#if defined(__KERNEL__) && defined(__GNUC__)
+#define __NC_WEAK_FN(decl) decl __attribute__((weak))
+#else
+#define __NC_WEAK_FN(decl) decl
+#endif
+__NC_WEAK_FN(struct nova_cfg_store *__ncfg_get(void));
+__NC_WEAK_FN(s32  __ncfg_get_val(u32 id));
+__NC_WEAK_FN(void __ncfg_set_val(u32 id, s32 v));
 void __ncfg_mark_dirty(void);          /* 调完立刻自动保存 */
 int  __ncfg_save(void);
 int  __ncfg_load(void);

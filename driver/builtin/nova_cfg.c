@@ -31,6 +31,13 @@ const u32 __ncfg_palette[NOVA_PALETTE_N] = {
     0xffff9020u, 0xff4080ffu, 0xffffffffu, 0xffc040ffu, 0xff80ff40u,
 };
 
+/* att_mask/ammo_mask 是持久化的 u32 位图, 必须用 32 位位运算访问;
+ * 内核 test_bit/set_bit/change_bit 在 arm64 按 unsigned long* 解引用,
+ * 既触发 -Wincompatible-pointer-types 也会越界访问 8 字节. */
+#define __NC_BIT_T(arr, n)  (((arr)[(n) >> 5] >> ((n) & 31)) & 1u)
+#define __NC_BIT_F(arr, n)  ((arr)[(n) >> 5] ^= (1u << ((n) & 31)))
+#define __NC_BIT_S(arr, n)  ((arr)[(n) >> 5] |= (1u << ((n) & 31)))
+
 static struct nova_cfg_store __ncfg_s;
 static struct delayed_work __ncfg_dw;
 static u32 __ncfg_dirty;
@@ -256,19 +263,19 @@ int __ncfg_att_selected(u32 item_id)
 {
     int ia = 0, p = __ncfg_cat_pos(item_id, &ia);
     return (p >= 0 && p < NOVA_LOOT_ATT_N && !ia &&
-            test_bit(p, __ncfg_s.att_mask)) ? 1 : 0;
+            __NC_BIT_T(__ncfg_s.att_mask, p)) ? 1 : 0;
 }
 int __ncfg_ammo_selected(u32 item_id)
 {
     int ia = 0, p = __ncfg_cat_pos(item_id, &ia);
     return (p >= NOVA_LOOT_ATT_N &&
             p < NOVA_LOOT_ATT_N + NOVA_LOOT_AMMO_N && ia &&
-            test_bit(p - NOVA_LOOT_ATT_N, __ncfg_s.ammo_mask)) ? 1 : 0;
+            __NC_BIT_T(__ncfg_s.ammo_mask, p - NOVA_LOOT_ATT_N)) ? 1 : 0;
 }
 void __ncfg_att_toggle(u32 idx)
 {
     if (idx < NOVA_LOOT_ATT_N) {
-        change_bit(idx, __ncfg_s.att_mask);
+        __NC_BIT_F(__ncfg_s.att_mask, idx);
         WRITE_ONCE(__ncfg_s.cfg[__NC_ATSEL], 1);
         __ncfg_mark_dirty();
     }
@@ -276,7 +283,7 @@ void __ncfg_att_toggle(u32 idx)
 void __ncfg_ammo_toggle(u32 idx)
 {
     if (idx < NOVA_LOOT_AMMO_N) {
-        change_bit(idx, __ncfg_s.ammo_mask);
+        __NC_BIT_F(__ncfg_s.ammo_mask, idx);
         WRITE_ONCE(__ncfg_s.cfg[__NC_AMSEL], 1);
         __ncfg_mark_dirty();
     }
@@ -297,7 +304,7 @@ void __ncfg_att_select_all(void)
 {
     int i;
     for (i = 0; i < NOVA_LOOT_ATT_N; i++)
-        set_bit(i, __ncfg_s.att_mask);
+        __NC_BIT_S(__ncfg_s.att_mask, i);
     WRITE_ONCE(__ncfg_s.cfg[__NC_ATSEL], 0);
     __ncfg_mark_dirty();
 }
@@ -305,7 +312,7 @@ void __ncfg_ammo_select_all(void)
 {
     int i;
     for (i = 0; i < NOVA_LOOT_AMMO_N; i++)
-        set_bit(i, __ncfg_s.ammo_mask);
+        __NC_BIT_S(__ncfg_s.ammo_mask, i);
     WRITE_ONCE(__ncfg_s.cfg[__NC_AMSEL], 0);
     __ncfg_mark_dirty();
 }

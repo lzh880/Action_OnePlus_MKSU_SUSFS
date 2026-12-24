@@ -57,6 +57,7 @@ enum nova_loot_cat {
     NOVA_LC_FLARE,
     NOVA_LC_RECALL,
     NOVA_LC_CUSTOM,
+    NOVA_LC_AIRWEAPON,   /* 空投限定武器 (AWM/Mk14/Groza/M249/MG3/P90/AMR/M200) */
     NOVA_LC_CAT_N
 };
 
@@ -67,6 +68,7 @@ struct nova_loot_item {
     u32   category;           /* enum nova_loot_cat */
     u32   color;              /* ARGB, 取自 VV itemTextColor / 自定义色 */
     s32   dist_m;             /* 距离(米), 0=未知; 用于距离过滤 */
+    u32   flags;              /* bit0=空投已打开/已捡, bit1=超体金叉已打开, bit2=盒子/空投内物资预览 */
     char  name[NOVA_LOOT_NAME_MAX]; /* ASCII 折叠类名/短名 */
 };
 

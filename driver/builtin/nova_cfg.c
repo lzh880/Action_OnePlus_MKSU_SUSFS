@@ -84,6 +84,60 @@ static void __ncfg_defaults_locked(void)
     __ncfg_s.cfg[__NC_QFX] = 0;     /* 0 = 尚未校准开火键坐标 */
     __ncfg_s.cfg[__NC_QFY] = 0;
     __ncfg_s.cfg[__NC_QSV] = 1;     /* 触摸区域可视化默认开 */
+    /* 灵动岛 + 投掷物预测默认值 (v2) */
+    __ncfg_s.cfg[__NC_ISLAND] = 1;  /* 灵动岛默认开 */
+    __ncfg_s.cfg[__NC_ISCOL]  = 3;  /* 青色胶囊 */
+    __ncfg_s.cfg[__NC_THROW]  = 1;  /* 手雷预测默认开 */
+    __ncfg_s.cfg[__NC_GRNR]   = 700;   /* 7.0m Q16 */
+    __ncfg_s.cfg[__NC_THRN]   = 24;    /* 24 采样点 */
+    __ncfg_s.cfg[__NC_SMOKE]  = 1;
+    __ncfg_s.cfg[__NC_SMR]    = 1500;  /* 15.0m Q16 */
+    __ncfg_s.cfg[__NC_SMT]    = 20;    /* 20s */
+    __ncfg_s.cfg[__NC_FIRE]   = 1;
+    __ncfg_s.cfg[__NC_FIR]    = 600;   /* 6.0m Q16 */
+    __ncfg_s.cfg[__NC_FIT]    = 10;    /* 10s */
+    __ncfg_s.cfg[__NC_THERM]  = 1;
+    __ncfg_s.cfg[__NC_ALUR]   = 800;   /* 8.0m Q16 */
+    __ncfg_s.cfg[__NC_ALUT]   = 15;    /* 15s */
+    __ncfg_s.cfg[__NC_THD]    = 120;   /* 120m */
+    __ncfg_s.cfg[__NC_THRCOL] = 0;    /* 手雷/轨迹: 红 */
+    __ncfg_s.cfg[__NC_SMKCOL] = 7;    /* 烟雾: 白 */
+    __ncfg_s.cfg[__NC_FIRCOL] = 5;    /* 燃烧瓶: 橙 */
+    __ncfg_s.cfg[__NC_ALUCOL] = 4;    /* 铝热弹: 粉 */
+    __ncfg_s.cfg[__NC_THSRC]  = 0;    /* 默认真实只读快照 */
+    __ncfg_s.cfg[__NC_THANG]  = 2000; /* 20.0 m/s Q16 */
+    __ncfg_s.cfg[__NC_THP]    = 3000; /* 30.0 deg Q16 */
+    __ncfg_s.cfg[__NC_THS]    = 200;  /* 2.0 s Q16 */
+    /* v3 默认: 陀螺仪辅助/自适应/自动识别枪械/软锁/倒地不锁/预览/载具/安全区 */
+    __ncfg_s.cfg[__NC_GYRO]      = 0;  /* 陀螺仪辅助微调默认关 (须真机校准) */
+    __ncfg_s.cfg[__NC_GYRO_GAIN] = 40; /* 辅助强度 0..100 */
+    __ncfg_s.cfg[__NC_GYRO_ADAPT]= 1;  /* 自适应增益默认开 */
+    __ncfg_s.cfg[__NC_AWEAPON]   = 1;  /* 自动识别枪械+配件选稳压枪曲线 */
+    __ncfg_s.cfg[__NC_SOFTLK]    = 0;  /* 0 = 软锁 */
+    __ncfg_s.cfg[__NC_NODN]      = 1;  /* 倒地不锁默认开 */
+    __ncfg_s.cfg[__NC_BPREV]     = 1;  /* 盒子/空投物资远程预览默认开 */
+    __ncfg_s.cfg[__NC_AOPEN]     = 1;  /* 空投打开状态默认开 */
+    __ncfg_s.cfg[__NC_GCROSS]    = 1;  /* 超体金叉状态默认开 */
+    __ncfg_s.cfg[__NC_VEH]       = 1;  /* 载具绘制默认开 */
+    __ncfg_s.cfg[__NC_ZONE]      = 1;  /* 安全区预测默认开 */
+    __ncfg_s.cfg[__NC_VISR]      = 1;  /* 出掩体红增强+顶部射线默认开 */
+    /* v4 默认: 珍贵物资竖列表 (位置/尺寸 0 = 用屏幕自适应默认) */
+    __ncfg_s.cfg[__NC_RLIST]     = 1;  /* 竖列表默认开 */
+    __ncfg_s.cfg[__NC_RLIST_FX]  = 0;  /* 默认未固定, 可拖动/缩放 */
+    __ncfg_s.cfg[__NC_RLIST_X]   = 0;
+    __ncfg_s.cfg[__NC_RLIST_Y]   = 0;
+    __ncfg_s.cfg[__NC_RLIST_W]   = 0;
+    __ncfg_s.cfg[__NC_RLIST_H]   = 0;
+    __ncfg_s.cfg[__NC_RLIST_BG]  = 45; /* 背景深度 45% */
+    __ncfg_s.cfg[__NC_RLIST_MK]  = 1;  /* 屏幕标注名称+距离默认开 */
+    __ncfg_s.cfg[__NC_RLIST_DIST]= 0;  /* 距离上限 0=不限 */
+    __ncfg_s.cfg[__NC_RLIST_DBG] = 0;  /* 距离调试默认关 */
+    /* v5 默认: 敌人掐投掷物预警 */
+    __ncfg_s.cfg[__NC_PINWARN]   = 1;  /* 预警总开关默认开 */
+    __ncfg_s.cfg[__NC_PINTXT]    = 1;  /* 动作+种类文字+倒计时默认开 */
+    __ncfg_s.cfg[__NC_PINDIST]   = 80; /* 预警距离 80 米 (0=不限) */
+    __ncfg_s.cfg[__NC_PINC]      = 0;  /* 默认红 */
+    __ncfg_s.cfg[__NC_PINCDBG]   = 0;  /* 调试默认关 */
     __ncfg_s.cfg[__NC_HSML] = 50;
     __ncfg_s.cfg[__NC_HSPD] = 50;
     __ncfg_s.cfg[__NC_HRNG] = 50;

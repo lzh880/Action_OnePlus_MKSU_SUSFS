@@ -13,11 +13,11 @@
  *   GET_STATUS   _IOR('A',4,struct nova_aim_status)    = 0x801C4104 (28)
  *   CLEAR        _IO ('A',5)                           = 0x00004105
  *   SET_PID      _IOW('A',6,int)                       = 0x40044106 (4)
- *   SET_OFFSET   _IOW('A',7,struct nova_aim_offsets)   = 0x41584107 (344)
+ *   SET_OFFSET   _IOW('A',7,struct nova_aim_offsets)   = 0x41C84107 (456)
  *   SET_RAY      _IOW('A',8,struct nova_aim_ray)       = 0x40084108 (8)
  *   GET_TARGET   _IOR('A',9,struct nova_aim_target_req)= 0x80984109 (152)
  *   SET_FB       _IOW('A',10,struct nova_aim_fb)       = 0x4008410A (8)
- *   struct nova_aim_offsets size = 344 (24 + 20*8 + 16*4 + 16*8)
+ *   struct nova_aim_offsets size = 456 (前 424B 冻结 + 4 个 v5 u64 = 456)
  *
  * Device node: /dev/nova_aim  (misc char device, mode 0666)
  *
@@ -131,7 +131,31 @@ struct nova_aim_offsets {
     uint64_t APawn_Kills;          /* 淘汰数偏移 */
     uint64_t APawn_Deaths;         /* 死亡数偏移 */
     uint64_t APawn_ClassPtr;       /* UClass 名称指针偏移 (类名锁/自定义物资) */
-}; /* sizeof = 344 (含 252 处 4B 对齐填充; 20+5+6=31 u64 + 14*4 + 3*4 + 24) */
+    /* 灵动岛真人/人机判定 + 投掷物预测 (APPENDED at tail; 344 -> 376B, 旧 APK 前 344B 兼容) */
+    uint64_t APawn_IsBot;          /* PlayerState/Actor 的 bIsBot 位/布尔偏移 (0=未校准) */
+    uint64_t AActor_ThrowVel;      /* 投掷物 Actor 初速度 FVector 偏移 (0=未校准) */
+    uint64_t AActor_ThrowType;     /* 投掷物类型枚举偏移 (0=未校准) */
+    uint64_t AActor_ThrowSpawnMs;  /* 投掷物生成时刻 ms 偏移 (0=未校准) */
+    /* v3 追加只读偏移 (APPENDED, 不动前 376B 冻结布局; 0=跳过该字段) */
+    uint64_t APawn_IsDowned;        /* 倒地状态 bool/位偏移 (相对 Pawn/PlayerState) */
+    uint64_t AActor_OpenState;      /* 空投打开/已捡状态偏移 (0=未开 1=已开) */
+    uint64_t AActor_GoldCross;      /* 超体金叉【是否已打开】状态偏移 (0=未开 1=已打开/已捡) */
+    uint64_t ZoneCircles;           /* 安全区/毒圈数组指针偏移 (相对 UWorld) */
+    uint64_t ZoneCircleCount;       /* 安全区圈数量偏移 (相对 UWorld) */
+    uint64_t VehicleActors;         /* 载具数组指针偏移 (相对 ULevel) */
+    uint64_t VehicleActorsCount;    /* 载具数量偏移 (相对 ULevel) */
+    uint64_t VehicleClassPtr;       /* 载具 UClass 名称指针偏移 */
+    uint64_t VehicleLocation;       /* 载具 FVector 世界坐标偏移 */
+    uint64_t VehicleHealth;         /* 载具血量偏移 */
+    uint64_t VehicleFuel;           /* 载具油量偏移 */
+    uint64_t LocalAttachList;       /* 本地武器配件数组指针(绝对地址或相对基址) */
+    uint64_t LocalAttachCount;      /* 本地武器配件数量偏移/绝对地址 */
+    /* v5 追加只读偏移 (APPENDED, 不动前 480B 冻结布局; 0=跳过掐投掷物预警) */
+    uint64_t APawn_ThrowState;      /* EThrowState 状态枚举偏移 (相对 Pawn/ThrowComp) */
+    uint64_t APawn_ThrowItem;       /* 当前手持投掷物 ID/枚举偏移 (相对同上) */
+    uint64_t APawn_ThrowCookMs;     /* 掐雷起拉环/开始计时 ms 偏移 (0=用状态进入时刻) */
+    uint64_t APawn_ThrowFuseMs;     /* 该投掷物引信总时长 ms 偏移 (0=用 cfg 分解) */
+}; /* sizeof = 456 (52 u64 + 10*4 + 14*4 = 456) */
 
 /* userspace raycast visibility fallback (kernel cannot call in-process
  * Physics.Raycast without injection -> that would violate the hard rule). */
@@ -167,10 +191,13 @@ struct nova_aim_autobase {
 #define NOVA_AIM_GET_STATUS  _IOR(NOVA_AIM_MAGIC, 4, struct nova_aim_status)
 #define NOVA_AIM_CLEAR       _IO (NOVA_AIM_MAGIC, 5)
 #define NOVA_AIM_SET_PID     _IOW(NOVA_AIM_MAGIC, 6, int)
-#define NOVA_AIM_SET_OFFSET  _IOW(NOVA_AIM_MAGIC, 7, struct nova_aim_offsets)
+#define NOVA_AIM_SET_OFFSET  _IOW(NOVA_AIM_MAGIC, 7, struct nova_aim_offsets) /* 0x41C84107, 456B */
 #define NOVA_AIM_SET_RAY     _IOW(NOVA_AIM_MAGIC, 8, struct nova_aim_ray)
 #define NOVA_AIM_GET_TARGET  _IOR(NOVA_AIM_MAGIC, 9, struct nova_aim_target_req)
 #define NOVA_AIM_SET_FB      _IOW(NOVA_AIM_MAGIC, 10, struct nova_aim_fb)
+/* 投掷物只读快照类型 struct nova_throw_snap 定义在 nova_target.h (本文件已在顶部 include) */
 #define NOVA_AIM_AUTO_BASE   _IOWR(NOVA_AIM_MAGIC, 11, struct nova_aim_autobase)
+/* 投掷物只读快照 (nr=12): 与 __na_get_throw_snap() 同源, 仅供 APK 读取 */
+#define NOVA_AIM_GET_THROW   _IOR(NOVA_AIM_MAGIC, 12, struct nova_throw_snap)
 
 #endif /* NOVA_AIM_H */

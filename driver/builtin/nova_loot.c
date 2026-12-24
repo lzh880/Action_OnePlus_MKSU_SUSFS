@@ -85,6 +85,10 @@ int __na_lc_should_draw(u32 item_id, u32 category)
         return __zq_cfg_get(__NC_SFLR) ? 1 : 0;
     case NOVA_LC_CUSTOM:
         return __zq_cfg_get(__NC_CSTM) ? 1 : 0;
+    case NOVA_LC_AIRWEAPON:
+        /* 空投限定枪/特殊弹/珍贵物资: 跟物资绘制总开关+珍贵标注开关走,
+         * 不受普通枪械/子弹位图过滤影响, 始终把位置标注出来. */
+        return (__zq_cfg_get(__NC_LOOT) && __zq_cfg_get(__NC_RLIST_MK)) ? 1 : 0;
     case NOVA_LC_ATTACH:
     case NOVA_LC_MAG:
         if (!__zq_cfg_get(__NC_ATT))

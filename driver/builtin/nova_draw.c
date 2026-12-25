@@ -6,7 +6,7 @@
  * atomic commit is about to scan out. No SurfaceFlinger layer, no new
  * /dev/dri node, no game-process memory touch, no module object.
  *
- * All globals are static +代号 (__zq_*); no pr_* anywhere; no MODULE_*
+ * All globals are static +   (__zq_*); no pr_* anywhere; no MODULE_*
  * metadata; no module_exit. late_initcall only.
  *
  * GLOBAL STATE OWNERSHIP:
@@ -83,7 +83,7 @@
 #    define __ZQ_TARGET_H_PRESENT 1
 #  endif
 #  if __has_include("nova_net.h")
-#    include "nova_net.h"     /* 异地共享雷达 peer 结构 */
+#    include "nova_net.h"     /*        peer    */
 #  endif
 #endif
 
@@ -183,7 +183,7 @@ struct nova_net_peer {
 #endif
 extern int __nk_get_peers(struct nova_net_peer *out, int max)
     __attribute__((weak));
-/* 房间号+密码文本: "R:XXXXXX P:XXXXXXXX", 供悬浮窗显示, 手动发给朋友 */
+/*    +    : "R:XXXXXX P:XXXXXXXX",       ,        */
 extern int __nk_get_room_text(char *buf, int cap)
     __attribute__((weak));
 extern int __nk_set_enabled(int enable)
@@ -192,7 +192,7 @@ extern int __nh_get_url(char *buf, int cap)
     __attribute__((weak));
 extern int __nh_set_enabled(int enable)
     __attribute__((weak));
-/* 游戏进程存活信号 (nova_aim.c): 生命周期联动总开关, 弱引用容错 */
+/*          (nova_aim.c):          ,       */
 extern int __na_game_alive(void)
     __attribute__((weak));
 /* VV-panel master switches (nova_aim.c). Weak: links if aim driver absent. */
@@ -200,11 +200,11 @@ extern void __na_set_aim_en(int enable)
     __attribute__((weak));
 extern void __na_set_recoil_en(int enable)
     __attribute__((weak));
-/* 当前游戏 id (nova_aim.c, d_path 完整包名识别). Weak: aim 缺席时按"全游戏"显示. */
+/*      id (nova_aim.c, d_path       ). Weak: aim     "   "  . */
 extern int __na_game_id(void)
     __attribute__((weak));
-/* MOBA 技能落点吸附自瞄 (nova_aim.c 只读快照 + nova_inject.c 虚拟触摸执行端).
- * 全部弱引用, aim/inject 缺席时链接仍通过. */
+/* MOBA          (nova_aim.c      + nova_inject.c        ).
+ *      , aim/inject         . */
 extern void __na_set_moba_aim(int enable)
     __attribute__((weak));
 extern int __na_moba_enabled(void)
@@ -223,11 +223,11 @@ extern void __ni_moba_select(int slot, int vx, int vy)
     __attribute__((weak));
 extern void __ni_moba_release(void)
     __attribute__((weak));
-/* 喷子开火自动闪镜:只读枪类判定来自 nova_aim.c,虚拟触摸执行端在 nova_inject.c */
+/*         :         nova_aim.c,         nova_inject.c */
 extern int  __na_is_shotgun(void) __attribute__((weak));
 extern void __ni_qscope_tap(int x, int y, int hold_ms)
     __attribute__((weak));
-/* VV 物资逐项单选位图 (nova_loot.c, 独立 TU; weak 以兼容精简构建) */
+/* VV          (nova_loot.c,    TU; weak        ) */
 extern struct nova_loot_snap *__na_get_loot_snap(void) __attribute__((weak));
 extern struct nova_vehicle_snap *__na_get_vehicle_snap(void) __attribute__((weak));
 extern struct nova_zone_snap    *__na_get_zone_snap(void) __attribute__((weak));
@@ -243,7 +243,7 @@ extern int  __na_lc_att_selected(u32 item_id) __attribute__((weak));
 extern int  __na_lc_ammo_selected(u32 item_id) __attribute__((weak));
 extern void __na_lc_att_select_all(void) __attribute__((weak));
 extern void __na_lc_ammo_select_all(void) __attribute__((weak));
-/* 绘制/生命周期原语的前向声明 (C 要求先声明后使用) */
+/*   /            (C         ) */
 static u32  __zq_pixel(u32 argb, u32 fourcc);
 static s32  __zq_cfg_get(u32 id);
 static void __zq_cfg_set(u32 id, s32 v);
@@ -269,9 +269,9 @@ static void __zq_rl_geom(struct iosys_map *map, const struct drm_framebuffer *fb
 static int __zq_rl_x, __zq_rl_y, __zq_rl_w, __zq_rl_h;
 static u32 __zq_swallow_en = 0, __zq_vkey_en = 1;
 
-/* 配件/子弹逐项单选子页: 子页用独立状态位, 不占用 __zq_page tab 槽 */
-#define __ZQ_SUB_NONE  0     /* 主菜单 */
-/* 1..11 = 分组子界面 (group id + 1); 100 = 配件逐项勾选; 101 = 子弹逐项勾选 */
+/*   /        :         ,     __zq_page tab   */
+#define __ZQ_SUB_NONE  0     /*     */
+/* 1..11 =       (group id + 1); 100 =       ; 101 =        */
 #define __ZQ_SUB_ATT   100
 #define __ZQ_SUB_AMMO  101
 #define __ZQ_SUB_GRP(n) ((n) + 1)
@@ -320,7 +320,7 @@ static unsigned long __zq_exited;           /* bit0 = exit already done    */
 
 /* fb geometry cache (updated in painter, used by touch coordinate mapping) */
 static u32 __zq_fb_w, __zq_fb_h;
-static u32 __zq_rot;                        /* 0..3 = rotation quarters;待实测 */
+static u32 __zq_rot;                        /* 0..3 = rotation quarters;    */
 
 /* Function-menu state (process-independent global).
  * Pure volume-key UI: UP=show menu, DOWN=hide menu. No ball, no manual exit.
@@ -336,51 +336,51 @@ struct __zq_cfg { u32 id; s32 value; };
 /* VV-style multi-switch cfg. EVERY id below has a real consumer:
  *  1 BONE / 2 BOX / 3 HP / 6 NAME / 7 DIST / 8 ARMOR / 9 WEAPON / 10 TEAM
  *  11 CROSS / 12 AIM / 13 RECOIL / 5 SHARE-RADAR / 14 LOCAL-RADAR.
- *  15..28 = 王者荣耀专属菜单 (XF Launcher 5.0.101 公益版功能表, 纯内核只读改写):
+ *  15..28 =          (XF Launcher 5.0.101       ,        ):
  *  15 RADAR / 16 ENEMY / 17 FACTION / 18 SKILL / 19 VIS / 20 LOCK /
  *  21 SCL+ / 22 SCL- / 23 PEN / 24 VKEY / 25 FPS / 26 TMP / 27 SAVE /
- *  28 HOME. 每一个 id 都有真实消费端, 无空开关.
- *  王者是 MOBA 无陀螺仪视角, XF 公益版也无自瞄项 -> 不设 AIM/REC. */
+ *  28 HOME.     id        ,     .
+ *      MOBA       , XF          ->    AIM/REC. */
 static struct __zq_cfg __zq_cfg[__ZQ_CFG_MAX] = {
-    { .id = 1,  .value = 0 },  /* BONE  骨骼         target.bones[][] */
-    { .id = 2,  .value = 0 },  /* BOX   方框         target.bx/by/w/h */
-    { .id = 3,  .value = 0 },  /* HP    血条         target.hp */
-    { .id = 5,  .value = 0 },  /* SHARE 共享雷达     __nh_set_enabled */
-    { .id = 6,  .value = 0 },  /* NAME  名字         target.name */
-    { .id = 7,  .value = 0 },  /* DIST  距离         target.bx/by */
-    { .id = 8,  .value = 0 },  /* ARMOR 护甲         target.armor */
-    { .id = 9,  .value = 0 },  /* WPN   武器         target.weapon */
-    { .id = 10, .value = 0 },  /* TEAM  队伍         target.team */
-    { .id = 11, .value = 0 },  /* CROSS 准星圈       pure draw */
-    { .id = 12, .value = 0 },  /* AIM   自瞄         __na_set_aim_en */
-    { .id = 13, .value = 0 },  /* REC   压枪         __na_set_recoil_en */
-    { .id = 14, .value = 0 },  /* LOCAL 本地雷达     draw-only */
-    { .id = 15, .value = 0 },  /* RADAR 战局雷达     __na_get_world_snap (只读) */
-    { .id = 16, .value = 0 },  /* ENEMY 雷达敌人点   世界快照 e[] (只读) */
-    { .id = 17, .value = 0 },  /* FACTION 阵营视角   按 team 过滤 (只读) */
-    { .id = 18, .value = 0 },  /* STAT  对方状态摘要   __na_gt() (只读) */
-    { .id = 19, .value = 0 },  /* VIS   可见/遮挡着色  t->visible (只读) */
-    { .id = 20, .value = 0 },  /* LOCK  防误触锁定   雷达圆盘定位锁 */
-    { .id = 21, .value = 0 },  /* SCL+  地图比例放大  __zq_radar_r */
-    { .id = 22, .value = 0 },  /* SCL-  地图比例缩小  __zq_radar_r */
-    { .id = 23, .value = 0 },  /* PEN   触控穿透     __zq_swallow_en */
-    { .id = 24, .value = 0 },  /* VKEY  音量键切换触控 __zq_flt */
-    { .id = 25, .value = 0 },  /* FPS   帧率显示     ktime 帧计数 (只读) */
-    { .id = 26, .value = 0 },  /* TMP   温控状态     thermal_zone (只读) */
-    { .id = 27, .value = 0 },  /* SAVE  离场待机省电  进程生命周期状态 */
-    { .id = 28, .value = 0 },  /* HOME  重置地图位置 复位半径/锁 */
-    { .id = 30, .value = 0 },  /* MAIM  王者MOBA技能落点吸附自瞄 (只读快照+虚拟触摸) */
-    { .id = 31, .value = 1 },  /* S1    1技能自瞄开关 (1/0) */
-    { .id = 32, .value = 1 },  /* S2    2技能自瞄开关 */
-    { .id = 33, .value = 1 },  /* S3    3技能自瞄开关 */
-    { .id = 34, .value = 1 },  /* S4    4技能自瞄开关 */
-    { .id = 35, .value = 1 },  /* AVTR  按下技能弹出敌方英雄头像环 (滑选精准锁) */
-    /* 40..44 = VV 物资绘制 + 配件/子弹逐项单选 (和平菜单专属, 纯只读快照) */
-    { .id = 40, .value = 0 },  /* LOOT  物资绘制总开关 */
-    { .id = 41, .value = 0 },  /* ATT   配件类别总开关 (打开后可逐项单选) */
-    { .id = 42, .value = 0 },  /* AMMO  子弹类别总开关 (打开后可逐项单选) */
-    { .id = 43, .value = 0 },  /* ATSEL 配件逐项单选模式 (0=全选 1=逐项) */
-    { .id = 44, .value = 0 },  /* AMSEL 子弹逐项单选模式 (0=全选 1=逐项) */
+    { .id = 1,  .value = 0 },  /* BONE             target.bones[][] */
+    { .id = 2,  .value = 0 },  /* BOX              target.bx/by/w/h */
+    { .id = 3,  .value = 0 },  /* HP               target.hp */
+    { .id = 5,  .value = 0 },  /* SHARE          __nh_set_enabled */
+    { .id = 6,  .value = 0 },  /* NAME             target.name */
+    { .id = 7,  .value = 0 },  /* DIST             target.bx/by */
+    { .id = 8,  .value = 0 },  /* ARMOR            target.armor */
+    { .id = 9,  .value = 0 },  /* WPN              target.weapon */
+    { .id = 10, .value = 0 },  /* TEAM             target.team */
+    { .id = 11, .value = 0 },  /* CROSS           pure draw */
+    { .id = 12, .value = 0 },  /* AIM              __na_set_aim_en */
+    { .id = 13, .value = 0 },  /* REC              __na_set_recoil_en */
+    { .id = 14, .value = 0 },  /* LOCAL          draw-only */
+    { .id = 15, .value = 0 },  /* RADAR          __na_get_world_snap (  ) */
+    { .id = 16, .value = 0 },  /* ENEMY              e[] (  ) */
+    { .id = 17, .value = 0 },  /* FACTION          team    (  ) */
+    { .id = 18, .value = 0 },  /* STAT           __na_gt() (  ) */
+    { .id = 19, .value = 0 },  /* VIS     /      t->visible (  ) */
+    { .id = 20, .value = 0 },  /* LOCK                  */
+    { .id = 21, .value = 0 },  /* SCL+          __zq_radar_r */
+    { .id = 22, .value = 0 },  /* SCL-          __zq_radar_r */
+    { .id = 23, .value = 0 },  /* PEN            __zq_swallow_en */
+    { .id = 24, .value = 0 },  /* VKEY          __zq_flt */
+    { .id = 25, .value = 0 },  /* FPS            ktime     (  ) */
+    { .id = 26, .value = 0 },  /* TMP            thermal_zone (  ) */
+    { .id = 27, .value = 0 },  /* SAVE                   */
+    { .id = 28, .value = 0 },  /* HOME             /  */
+    { .id = 30, .value = 0 },  /* MAIM    MOBA         (    +    ) */
+    { .id = 31, .value = 1 },  /* S1    1       (1/0) */
+    { .id = 32, .value = 1 },  /* S2    2       */
+    { .id = 33, .value = 1 },  /* S3    3       */
+    { .id = 34, .value = 1 },  /* S4    4       */
+    { .id = 35, .value = 1 },  /* AVTR                (     ) */
+    /* 40..44 = VV      +   /       (      ,      ) */
+    { .id = 40, .value = 0 },  /* LOOT          */
+    { .id = 41, .value = 0 },  /* ATT           (        ) */
+    { .id = 42, .value = 0 },  /* AMMO          (        ) */
+    { .id = 43, .value = 0 },  /* ATSEL          (0=   1=  ) */
+    { .id = 44, .value = 0 },  /* AMSEL          (0=   1=  ) */
 };
 
 extern s32  __ncfg_get_val(u32 id) __attribute__((weak));
@@ -392,8 +392,8 @@ extern int __ncfg_custom_class_add(const char *s) __attribute__((weak));
 extern int __ncfg_custom_loot_add(const char *s) __attribute__((weak));
 extern u32 __na_patrol_alert;
 
-/* 自定义物资/类名锁列表加载: /data/local/tmp/nova_loot.txt, nova_class.txt
- * 每行一个 ASCII 类名子串, 只写自己的配置, 自动保存; 无文件则不改动. */
+/*      /       : /data/local/tmp/nova_loot.txt, nova_class.txt
+ *      ASCII     ,        ,     ;        . */
 static void __zq_load_custom(int is_class)
 {
     struct file *f;
@@ -424,17 +424,17 @@ static void __zq_load_custom(int is_class)
         }
     }
 }
-/* 菜单 cfg64..71 -> Q16 自瞄档位映射 (腰射/开镜独立) */
+/*    cfg64..71 -> Q16        (  /    ) */
 static void __zq_sync_aim_profile(void)
 {
     struct nova_aim_profile *p;
     if (!__ncfg_aim_prof) return;
-    p = __ncfg_aim_prof(1);   /* 开镜 */
+    p = __ncfg_aim_prof(1);   /*    */
     p->ease_k   = (__zq_cfg_get(68) * 30000) + 65536;
     p->max_step = (__zq_cfg_get(69) * 30000) + 65536;
     p->range_m  = __zq_cfg_get(71);
     p->fov_px   = (__zq_cfg_get(70) * 1280) / 100;
-    p = __ncfg_aim_prof(0);   /* 腰射 */
+    p = __ncfg_aim_prof(0);   /*    */
     p->ease_k   = (__zq_cfg_get(64) * 30000) + 65536;
     p->max_step = (__zq_cfg_get(65) * 30000) + 65536;
     p->range_m  = __zq_cfg_get(67);
@@ -457,7 +457,7 @@ static void __zq_cfg_set(u32 id, s32 v)
 {
     int i;
     if (__ncfg_set_val) {
-        __ncfg_set_val(id, v);          /* 写入统一配置中心 + 自动保存 */
+        __ncfg_set_val(id, v);          /*          +      */
         return;
     }
     for (i = 0; i < __ZQ_CFG_MAX; i++)
@@ -497,37 +497,37 @@ enum __ZQ_WIDGET_KIND {
     __ZQ_W_TOGGLE = 0,   /* tap -> value = !value */
     __ZQ_W_PLUS,         /* tap -> value++ */
     __ZQ_W_MINUS,        /* tap -> value-- */
-    __ZQ_W_GROUP,        /* tap -> 弹出分组子界面 (grp_id = cfg_id 字段) */
-    __ZQ_W_SLIDER,       /* 拖/点调数值, 显示中文名 + 当前值 (cfg_id 为真实配置键) */
-    __ZQ_W_SUBATT,       /* 配件单独绘制: 开关 + 弹出全配件勾选页 */
-    __ZQ_W_SUBAMMO,      /* 子弹单独绘制: 开关 + 弹出全子弹勾选页 */
+    __ZQ_W_GROUP,        /* tap ->         (grp_id = cfg_id   ) */
+    __ZQ_W_SLIDER,       /*  /    ,       +     (cfg_id       ) */
+    __ZQ_W_SUBATT,       /*       :    +          */
+    __ZQ_W_SUBAMMO,      /*       :    +          */
 };
 
-/* 四套游戏专属菜单. nova_aim.c 的 __na_game_id() 决定按哪一套渲染/响应.
- * 每套菜单独立 tab 名 + 独立 widget 列表, 互不干扰 —— 四游戏引擎/功能不同,
- * 绝不共用一张表. 当前只落地"和平精英"菜单, 其余三套先留空骨架,
- * 爸爸想好功能后往对应 __zq_widgets_<game>[] 里加条目即可, 逻辑零改动.
+/*         . nova_aim.c   __na_game_id()         /  .
+ *        tab   +    widget   ,              /    ,
+ *        .      "    "  ,          ,
+ *            __zq_widgets_<game>[]       ,      .
  *
- * id 与 nova_aim.c 对齐: 1=PUBG和平 2=HOK王者 3=DFM三角洲 4=VCT无畏.
- * gid<=0(未识别/aim缺席) 默认回落到 1 (和平), 保证面板永远可用. */
+ * id   nova_aim.c   : 1=PUBG   2=HOK   3=DFM    4=VCT  .
+ * gid<=0(   /aim  )       1 (  ),         . */
 struct __zq_widget {
     u32 kind;            /* enum __ZQ_WIDGET_KIND */
     u32 cfg_id;          /* config entry / group id */
-    u8  page;            /* tab (主菜单) 或子界面内行号由 row/col 决定 */
+    u8  page;            /* tab (   )          row/col    */
     u8  row;             /* absolute grid row (scrollable) */
     u8  col;             /* grid column */
-    char label[24];      /* 中文全名 (UTF-8, 可拖动数值显示名) */
+    char label[24];      /*      (UTF-8,         ) */
 };
 
-/* ---- 菜单 1: 和平精英 (UE4) —— 全功能菜单 (VV 移植 + 追加项) ----
- * page 0 ESP (12行x4): 骨骼/方框/血条/准星 + 身份/头甲/职业/武器图/队伍/KD/淘汰王/巡查
- *                       + 掩体变色/漏打/背敌箭头 + 物资/空投/盒子/金叉/信号枪/自定义
- * page 1 AIM (8行x4) : 自瞄/压枪/开镜判定 + 腰射&开镜独立参数 + 狙弩/喷子/龙息弹/类名锁
- * page 2 RDR (12行x4): 共享雷达/本地雷达/半径/数据源 + 自动保存/自动初始化
- * 所有数值由 nova_cfg.c 统一持久化 (自动保存/自动读取/自动初始化). */
+/* ----    1:      (UE4)          (VV    +    ) ----
+ * page 0 ESP (12 x4):   /  /  /   +   /  /  /   /  /KD/   /  
+ *                       +     /  /     +   /  /  /  /   /   
+ * page 1 AIM (8 x4) :   /  /     +   &       +   /  /   /   
+ * page 2 RDR (12 x4):     /    /  /    +     /     
+ *       nova_cfg.c       (    /    /     ). */
 static const char *const __zq_tabs_pubg[__ZQ_VTABS] = { "绘制", "自瞄", "雷达" };
 static struct __zq_widget __zq_widgets_pubg[] = {
-    /* 主界面: 点功能名称弹出子界面 (绘制 / 自瞄 / 雷达 三大类) */
+    /*    :            (   /    /       ) */
     { __ZQ_W_GROUP, 0, 0, 0, 0, "人物绘制" },
     { __ZQ_W_GROUP, 1, 0, 1, 0, "物资绘制" },
     { __ZQ_W_GROUP, 2, 0, 2, 0, "掐雷预警" },
@@ -539,7 +539,7 @@ static struct __zq_widget __zq_widgets_pubg[] = {
     { __ZQ_W_GROUP, 8, 1, 3, 0, "陀螺仪" },
     { __ZQ_W_GROUP, 9, 1, 4, 0, "喷子闪镜" },
     { __ZQ_W_GROUP, 10, 2, 0, 0, "雷达" },
-    /* ---- 子界面 0: 人物绘制 ---- */
+    /* ----     0:      ---- */
     { __ZQ_W_TOGGLE, 1, 16, 0, 0, "骨骼" },
     { __ZQ_W_TOGGLE, 2, 16, 0, 1, "方框" },
     { __ZQ_W_TOGGLE, 3, 16, 0, 2, "血量" },
@@ -566,7 +566,7 @@ static struct __zq_widget __zq_widgets_pubg[] = {
     { __ZQ_W_TOGGLE, 85, 16, 5, 3, "淘汰王" },
     { __ZQ_W_TOGGLE, 86, 16, 6, 0, "巡查预警" },
     { __ZQ_W_TOGGLE, 134, 16, 6, 1, "出掩体红增强" },
-    /* ---- 子界面 1: 物资绘制 ---- */
+    /* ----     1:      ---- */
     { __ZQ_W_TOGGLE, 40, 17, 0, 0, "物资总开关" },
     { __ZQ_W_TOGGLE, 53, 17, 0, 1, "空投" },
     { __ZQ_W_TOGGLE, 54, 17, 0, 2, "淘汰盒子" },
@@ -590,13 +590,13 @@ static struct __zq_widget __zq_widgets_pubg[] = {
     { __ZQ_W_TOGGLE, 142, 17, 5, 0, "屏幕标注" },
     { __ZQ_W_SLIDER, 143, 17, 5, 1, "列表距离上限" },
     { __ZQ_W_TOGGLE, 144, 17, 5, 2, "距离调试标尺" },
-    /* ---- 子界面 2: 掐雷预警 ---- */
+    /* ----     2:      ---- */
     { __ZQ_W_TOGGLE, 145, 18, 0, 0, "掐雷预警" },
     { __ZQ_W_TOGGLE, 146, 18, 0, 1, "显示动作文字" },
     { __ZQ_W_SLIDER, 147, 18, 0, 2, "预警距离" },
     { __ZQ_W_SLIDER, 148, 18, 0, 3, "预警配色" },
     { __ZQ_W_TOGGLE, 149, 18, 1, 0, "预警调试" },
-    /* ---- 子界面 3: 投掷预测 ---- */
+    /* ----     3:      ---- */
     { __ZQ_W_TOGGLE, 102, 19, 0, 0, "手雷预测" },
     { __ZQ_W_TOGGLE, 119, 19, 0, 1, "投掷物数据源" },
     { __ZQ_W_SLIDER, 103, 19, 0, 2, "手雷爆炸半径" },
@@ -619,10 +619,10 @@ static struct __zq_widget __zq_widgets_pubg[] = {
     { __ZQ_W_SLIDER, 121, 19, 4, 3, "预测仰角" },
     { __ZQ_W_SLIDER, 122, 19, 5, 0, "预测飞行时长" },
     { __ZQ_W_TOGGLE, 133, 19, 5, 1, "安全区预测" },
-    /* ---- 子界面 4: 灵动岛 ---- */
+    /* ----     4:     ---- */
     { __ZQ_W_TOGGLE, 100, 20, 0, 0, "灵动岛" },
     { __ZQ_W_SLIDER, 101, 20, 0, 1, "灵动岛配色" },
-    /* ---- 子界面 5: 自瞄总控 ---- */
+    /* ----     5:      ---- */
     { __ZQ_W_TOGGLE, 12, 21, 0, 0, "自瞄总开关" },
     { __ZQ_W_TOGGLE, 13, 21, 0, 1, "压枪" },
     { __ZQ_W_TOGGLE, 76, 21, 0, 2, "开镜自动判定" },
@@ -636,21 +636,21 @@ static struct __zq_widget __zq_widgets_pubg[] = {
     { __ZQ_W_TOGGLE, 126, 21, 2, 2, "自动识别枪械配件" },
     { __ZQ_W_TOGGLE, 127, 21, 2, 3, "软锁速度" },
     { __ZQ_W_TOGGLE, 128, 21, 3, 0, "倒地不锁" },
-    /* ---- 子界面 6: 腰射参数 ---- */
+    /* ----     6:      ---- */
     { __ZQ_W_SLIDER, 64, 22, 0, 0, "腰射平滑" },
     { __ZQ_W_SLIDER, 65, 22, 0, 1, "腰射速度" },
     { __ZQ_W_SLIDER, 66, 22, 0, 2, "腰射范围" },
     { __ZQ_W_SLIDER, 67, 22, 0, 3, "腰射距离" },
-    /* ---- 子界面 7: 开镜参数 ---- */
+    /* ----     7:      ---- */
     { __ZQ_W_SLIDER, 68, 23, 0, 0, "开镜平滑" },
     { __ZQ_W_SLIDER, 69, 23, 0, 1, "开镜速度" },
     { __ZQ_W_SLIDER, 70, 23, 0, 2, "开镜范围" },
     { __ZQ_W_SLIDER, 71, 23, 0, 3, "开镜距离" },
-    /* ---- 子界面 8: 陀螺仪 ---- */
+    /* ----     8:     ---- */
     { __ZQ_W_TOGGLE, 123, 24, 0, 0, "陀螺仪辅助" },
     { __ZQ_W_SLIDER, 124, 24, 0, 1, "陀螺仪强度" },
     { __ZQ_W_TOGGLE, 125, 24, 0, 2, "陀螺仪自适应" },
-    /* ---- 子界面 9: 喷子闪镜 ---- */
+    /* ----     9:      ---- */
     { __ZQ_W_TOGGLE, 90, 25, 0, 0, "喷子自动闪镜" },
     { __ZQ_W_TOGGLE, 91, 25, 0, 1, "抓取开镜键" },
     { __ZQ_W_TOGGLE, 95, 25, 0, 2, "抓取开火键" },
@@ -660,7 +660,7 @@ static struct __zq_widget __zq_widgets_pubg[] = {
     { __ZQ_W_SLIDER, 93, 25, 1, 2, "自定义开镜Y" },
     { __ZQ_W_SLIDER, 96, 25, 1, 3, "自定义开火X" },
     { __ZQ_W_SLIDER, 97, 25, 2, 0, "自定义开火Y" },
-    /* ---- 子界面 10: 雷达 ---- */
+    /* ----     10:    ---- */
     { __ZQ_W_TOGGLE, 5, 26, 0, 0, "共享雷达" },
     { __ZQ_W_TOGGLE, 87, 26, 0, 1, "共享雷达" },
     { __ZQ_W_TOGGLE, 14, 26, 0, 2, "本地雷达" },
@@ -671,16 +671,16 @@ static struct __zq_widget __zq_widgets_pubg[] = {
     { __ZQ_W_SLIDER, 88, 26, 1, 3, "共享雷达半径" },
 };
 
-/* ---- 菜单 2: 王者荣耀 (Unity/IL2CPP) —— XF 5.0.101 公益版菜单移植 ----
- * 原版菜单: 战局雷达 / 实时视野 / 技能状态 / 阵营视角 / 触控穿透 / 音量键切换触控
- *          / 防误触锁定 / 地图比例 / 重置位置 / 稳帧档位 / 离场省电
- * 纯内核改写: 全部只读内存 + DRM 帧缓冲直画, 无注入/无hook/无写游戏内存.
- * 赞助版"改血量/等级/装备掉落/反向注入"违反不动内存约束, 已剔除,
- * 改为对应的只读 ESP 显示 (BONE/BOX/HP/NAME/DIST/SKILL).
- * tabs: RDR=战局雷达/实时视野, ESP=阵营/技能/显示, SYS=帧率/温控/触控 */
+/* ----    2:      (Unity/IL2CPP)    XF 5.0.101         ----
+ *     :      /      /      /      /      /        
+ *          /       /      /      /      /     
+ *      :        + DRM      ,    / hook/      .
+ *    "   /  /    /    "        ,    ,
+ *         ESP    (BONE/BOX/HP/NAME/DIST/SKILL).
+ * tabs: RDR=    /    , ESP=  /  /  , SYS=  /  /   */
 static const char *const __zq_tabs_hok[__ZQ_VTABS] = { "雷达", "透视", "系统" };
 static struct __zq_widget __zq_widgets_hok[] = {
-    /* RDR: 战局雷达 + 实时视野 + 地图显示内容 */
+    /* RDR:      +      +        */
     { __ZQ_W_TOGGLE, 15, 0, 0, 0, "战局雷达" },
     { __ZQ_W_TOGGLE, 16, 0, 0, 1, "敌人" },
     { __ZQ_W_TOGGLE, 19, 0, 0, 2, "视野"   },
@@ -689,9 +689,9 @@ static struct __zq_widget __zq_widgets_hok[] = {
     { __ZQ_W_MINUS,  22, 0, 1, 1, "比例-"  },
     { __ZQ_W_TOGGLE, 28, 0, 1, 2, "复位"  },
     { __ZQ_W_TOGGLE, 17, 0, 1, 3, "阵营"},
-    /* ESP: 阵营视角 + 技能状态(只读) + 原公益版只读显示 */
-    /* STAT = 对方状态(HP/ARMOR/名字) 只读摘要; 技能冷却 CD 需 libil2cpp.so
-     * 真机偏移校准, 无偏移前不伪造 CD 数字. */
+    /* ESP:      +     (  ) +          */
+    /* STAT =     (HP/ARMOR/  )     ;      CD   libil2cpp.so
+     *       ,         CD   . */
     { __ZQ_W_TOGGLE, 18, 1, 0, 0, "状态"  },
     { __ZQ_W_TOGGLE,  2, 1, 0, 1, "方框"   },
     { __ZQ_W_TOGGLE,  3, 1, 0, 2, "血量"    },
@@ -700,33 +700,33 @@ static struct __zq_widget __zq_widgets_hok[] = {
     { __ZQ_W_TOGGLE,  1, 1, 1, 1, "骨架"  },
     { __ZQ_W_TOGGLE, 10, 1, 1, 2, "队伍"  },
     { __ZQ_W_TOGGLE, 11, 1, 1, 3, "准星" },
-    /* MAIM(30): MOBA 技能落点吸附自瞄 —— 自研, 纯内核只读 __na_gt() 快照
-     * + nova_inject.c 虚拟触摸设备修正技能落点; 不写游戏内存/不hook/不注入
-     * 用户进程. 与 FPS 的 __na_set_aim_en() 角速度通道完全独立. */
+    /* MAIM(30): MOBA               ,       __na_gt()   
+     * + nova_inject.c             ;       / hook/   
+     *     .   FPS   __na_set_aim_en()          . */
     { __ZQ_W_TOGGLE, 30, 1, 2, 0, "技瞄"  },
     { __ZQ_W_TOGGLE, 35, 1, 2, 1, "虚拟触"  },
-    /* SYS: 稳帧显示/温控只读/离场省电/触控穿透/音量键切换 */
+    /* SYS:     /    /    /    /      */
     { __ZQ_W_TOGGLE, 25, 2, 0, 0, "帧率"   },
     { __ZQ_W_TOGGLE, 26, 2, 0, 1, "温度"   },
     { __ZQ_W_TOGGLE, 27, 2, 0, 2, "省电"  },
     { __ZQ_W_TOGGLE, 23, 2, 0, 3, "穿透"   },
     { __ZQ_W_TOGGLE, 24, 2, 1, 0, "音量键"  },
-    /* 1/2/3/4 技能独立自瞄开关: 关掉的技能按下直接直通, 不吸附不吞手势 */
+    /* 1/2/3/4         :            ,         */
     { __ZQ_W_TOGGLE, 31, 2, 2, 0, "一技"    },
     { __ZQ_W_TOGGLE, 32, 2, 2, 1, "二技"    },
     { __ZQ_W_TOGGLE, 33, 2, 2, 2, "三技"    },
     { __ZQ_W_TOGGLE, 34, 2, 2, 3, "四技"    },
 };
 
-/* ---- 菜单 3: 三角洲行动 (UE5) —— 战术射击 (com.tencent.tmgp.dfm) ----
- * 与和平 UE4 同族: 复用已落地且各有真实只读消费端的 cfg 1..14, 无空开关.
- * tabs: ESP=UE5 角色透视(骨骼/包围盒/血甲/身份/测距/阵营/准星)
- *       AIM=陀螺仪自瞄/压枪 (直接驱动 __na_set_aim_en/__na_set_recoil_en)
- *       RDR=异地共享雷达/本机战术雷达 (共享盘 + 本地盘双叠显示)
- * 全部纯内核只读 access_process_vm 快照 + DRM 帧缓冲直画, 零游戏内存写入. */
+/* ----    3:       (UE5)         (com.tencent.tmgp.dfm) ----
+ *     UE4   :                  cfg 1..14,     .
+ * tabs: ESP=UE5     (  /   /  /  /  /  /  )
+ *       AIM=     /   (     __na_set_aim_en/__na_set_recoil_en)
+ *       RDR=      /       (    +        )
+ *         access_process_vm    + DRM      ,        . */
 static const char *const __zq_tabs_dfm[__ZQ_VTABS] = { "透视", "自瞄", "雷达" };
 static struct __zq_widget __zq_widgets_dfm[] = {
-    /* ESP: UE5 战术接触信息 —— 全部来自 __na_gt() 只读 target 快照 */
+    /* ESP: UE5                __na_gt()    target    */
     { __ZQ_W_TOGGLE,  2, 0, 0, 0, "方框"   },
     { __ZQ_W_TOGGLE,  1, 0, 0, 1, "骨架"  },
     { __ZQ_W_TOGGLE,  3, 0, 0, 2, "血量"    },
@@ -736,28 +736,28 @@ static struct __zq_widget __zq_widgets_dfm[] = {
     { __ZQ_W_TOGGLE,  7, 0, 1, 2, "距离"  },
     { __ZQ_W_TOGGLE, 10, 0, 1, 3, "队伍"  },
     { __ZQ_W_TOGGLE, 11, 0, 2, 0, "准星" },
-    { __ZQ_W_TOGGLE,134, 0, 2, 1, "出掩红"  },  /* 出掩体红增强+顶部射线 */
-    { __ZQ_W_TOGGLE,132, 0, 2, 2, "载具"   },  /* 载具绘制 */
-    { __ZQ_W_TOGGLE,128, 0, 2, 3, "倒不锁"  },  /* 倒地不锁 */
-    /* AIM: 直接推入 nova_aim.c 主开关 (与和平同族 FPS 触控自瞄/压枪) */
+    { __ZQ_W_TOGGLE,134, 0, 2, 1, "出掩红"  },  /*       +     */
+    { __ZQ_W_TOGGLE,132, 0, 2, 2, "载具"   },  /*      */
+    { __ZQ_W_TOGGLE,128, 0, 2, 3, "倒不锁"  },  /*      */
+    /* AIM:      nova_aim.c     (      FPS     /  ) */
     { __ZQ_W_TOGGLE, 12, 1, 0, 0, "自瞄"   },
     { __ZQ_W_TOGGLE, 13, 1, 0, 1, "压枪"   },
-    { __ZQ_W_TOGGLE,123, 1, 0, 2, "陀螺仪"  },  /* 陀螺仪辅助微调 */
-    { __ZQ_W_TOGGLE,125, 1, 0, 3, "陀自适"  },  /* 陀螺仪自适应 */
-    { __ZQ_W_TOGGLE,126, 1, 1, 0, "识枪械" },  /* 自动识别枪械+配件 */
-    { __ZQ_W_TOGGLE,127, 1, 1, 1, "软锁"  },  /* 软锁 */
+    { __ZQ_W_TOGGLE,123, 1, 0, 2, "陀螺仪"  },  /*         */
+    { __ZQ_W_TOGGLE,125, 1, 0, 3, "陀自适"  },  /*        */
+    { __ZQ_W_TOGGLE,126, 1, 1, 0, "识枪械" },  /*       +   */
+    { __ZQ_W_TOGGLE,127, 1, 1, 1, "软锁"  },  /*    */
     { __ZQ_W_PLUS,  124, 1, 1, 2, "陀强+"  },
     { __ZQ_W_MINUS, 124, 1, 1, 3, "陀强-"  },
-    /* RDR: 共享雷达(__nh_set_enabled)+本机雷达, 世界厘米 -> 雷达像素 */
+    /* RDR:     (__nh_set_enabled)+    ,      ->      */
     { __ZQ_W_TOGGLE,  5, 2, 0, 0, "共享" },
     { __ZQ_W_TOGGLE, 14, 2, 0, 1, "本地" },
-    { __ZQ_W_TOGGLE,133, 2, 0, 2, "安全区"  },  /* 安全区预测 */
+    { __ZQ_W_TOGGLE,133, 2, 0, 2, "安全区"  },  /*       */
 };
 
-/* ---- 菜单 4: 无畏契约手游 (自研 FPS, 技能投掷物体系) ---- */
+/* ----    4:        (   FPS,        ) ---- */
 static const char *const __zq_tabs_vct[__ZQ_VTABS] = { "透视", "自瞄", "雷达" };
 static struct __zq_widget __zq_widgets_vct[] = {
-    /* ESP: 角色透视 + 出掩体红增强 + 顶部射线 */
+    /* ESP:      +        +      */
     { __ZQ_W_TOGGLE,  2, 0, 0, 0, "方框"   },
     { __ZQ_W_TOGGLE,  1, 0, 0, 1, "骨架"  },
     { __ZQ_W_TOGGLE,  3, 0, 0, 2, "血量"    },
@@ -767,7 +767,7 @@ static struct __zq_widget __zq_widgets_vct[] = {
     { __ZQ_W_TOGGLE, 11, 0, 1, 2, "准星" },
     { __ZQ_W_TOGGLE,134, 0, 1, 3, "出掩红"  },
     { __ZQ_W_TOGGLE,128, 0, 2, 0, "倒不锁"  },
-    /* AIM: 陀螺仪辅助/自适应 + 自动识别枪械/配件 + 软锁 */
+    /* AIM:      /    +       /   +    */
     { __ZQ_W_TOGGLE, 12, 1, 0, 0, "自瞄"   },
     { __ZQ_W_TOGGLE, 13, 1, 0, 1, "压枪"   },
     { __ZQ_W_TOGGLE,123, 1, 0, 2, "陀螺仪"  },
@@ -776,18 +776,18 @@ static struct __zq_widget __zq_widgets_vct[] = {
     { __ZQ_W_TOGGLE,127, 1, 1, 1, "软锁"  },
     { __ZQ_W_PLUS,  124, 1, 1, 2, "陀强+"  },
     { __ZQ_W_MINUS, 124, 1, 1, 3, "陀强-"  },
-    /* RDR: 雷达 + 安全区(竞技地图预测) */
+    /* RDR:    +    (      ) */
     { __ZQ_W_TOGGLE, 14, 2, 0, 0, "本地" },
     { __ZQ_W_TOGGLE,133, 2, 0, 1, "安全区"  },
 };
 
-/* widget 数按各菜单表长计算 (VCT 骨架为空 -> 0, 渲染全 dim 空格, 符合"待填"). */
+/* widget           (VCT      -> 0,     dim   ,   "  "). */
 #define __ZQ_WIDGET_N_PUBG (sizeof(__zq_widgets_pubg) / sizeof(__zq_widgets_pubg[0]))
 #define __ZQ_WIDGET_N_HOK  (sizeof(__zq_widgets_hok)  / sizeof(__zq_widgets_hok[0]))
 #define __ZQ_WIDGET_N_DFM  (sizeof(__zq_widgets_dfm)  / sizeof(__zq_widgets_dfm[0]))
 #define __ZQ_WIDGET_N_VCT  (sizeof(__zq_widgets_vct)  / sizeof(__zq_widgets_vct[0]))
 
-/* 按游戏 id 取出当前菜单 (1..4; 越界/未识别回落 1=和平). */
+/*     id        (1..4;   /      1=  ). */
 static const char *const *__zq_cur_tabs(int gid)
 {
     switch (gid) {
@@ -820,23 +820,23 @@ static u32 __zq_max_scroll(u32 page)
 /* lowercase is folded to uppercase at draw time.                     */
 /* ------------------------------------------------------------------ */
 /* ------------------------------------------------------------------ */
-/* 王者荣耀专属(XF Launcher 5.0.101 公益版)纯内核只读状态与绘制参数.  */
-/* 全部由菜单 cfg 驱动, 无注入/无hook/无游戏内存写入.                   */
-/* __zq_hok_sample/__zq_hok_status 定义在 __zq_font/__zq_draw_text/
- * __zq_num 之后, 此处先给原型.                                        */
+/*       (XF Launcher 5.0.101    )            .  */
+/*       cfg   ,    / hook/       .                   */
+/* __zq_hok_sample/__zq_hok_status     __zq_font/__zq_draw_text/
+ * __zq_num   ,       .                                        */
 /* ------------------------------------------------------------------ */
 static void __zq_hok_sample(void);
 static void __zq_hok_status(struct iosys_map *map,
                             const struct drm_framebuffer *fb, u32 fourcc);
 static void __zq_avtr_paint(struct iosys_map *map,
                             const struct drm_framebuffer *fb, u32 fourcc);
-static s32 __zq_hok_radar_r;                  /* cfg 21/22 地图比例 (零点后取默认) */
+static s32 __zq_hok_radar_r;                  /* cfg 21/22      (      ) */
 static s32 __zq_hok_radar_range;
-static s32 __zq_hok_fps;                      /* 实测帧率 (只读帧计数) */
-static s32 __zq_hok_temp_mc;                  /* 温控读数 (milli-C, 只读) */
-static ktime_t __zq_hok_last;                 /* ktime 帧计时 */
-static u32  __zq_hok_frames;                  /* 帧计数 */
-static u32  __zq_hok_last_temp;               /* 上次读温度 jiffies */
+static s32 __zq_hok_fps;                      /*      (     ) */
+static s32 __zq_hok_temp_mc;                  /*      (milli-C,   ) */
+static ktime_t __zq_hok_last;                 /* ktime     */
+static u32  __zq_hok_frames;                  /*     */
+static u32  __zq_hok_last_temp;               /*       jiffies */
 
 static void __zq_hok_sample(void)
 {
@@ -845,7 +845,7 @@ static void __zq_hok_sample(void)
     struct thermal_zone_device *tz;
     int mc = 0;
 
-    /* 帧率: 1 秒窗口内 paint 次数 (纯只读计数, 不调频/不写 sysfs) */
+    /*   : 1      paint    (     ,    /   sysfs) */
     if (!__zq_hok_last) {
         __zq_hok_last = now;
         return;
@@ -857,7 +857,7 @@ static void __zq_hok_sample(void)
         __zq_hok_frames = 0;
         __zq_hok_last = now;
     }
-    /* 温控: thermal_zone_get_temp 只读, 失败保留上次值 */
+    /*   : thermal_zone_get_temp   ,         */
     if (time_after(jiffies, (unsigned long)__zq_hok_last_temp + HZ)) {
         __zq_hok_last_temp = (u32)jiffies;
         tz = thermal_zone_get_zone_by_name("soc");
@@ -875,36 +875,36 @@ static void __zq_hok_status(struct iosys_map *map,
     u32 y = 4;
     u32 fc = __zq_pixel(0xff19f0c8, fourcc);
 
-    if (__zq_cfg_get(25)) {   /* FPS: 只读帧率显示 */
+    if (__zq_cfg_get(25)) {   /* FPS:        */
         __zq_draw_text(map, fb, x, y, (const u8 *)"FPS", 3, fc, 1);
         __zq_num(map, fb, x + 24, y, __zq_hok_fps, fc, 1);
         x += 58;
     }
-    if (__zq_cfg_get(26)) {   /* TMP: 只读温控状态 (44°C 档参考) */
+    if (__zq_cfg_get(26)) {   /* TMP:        (44 C    ) */
         __zq_draw_text(map, fb, x, y, (const u8 *)"T:C", 3, fc, 1);
         __zq_num(map, fb, x + 24, y, __zq_hok_temp_mc / 1000, fc, 1);
         x += 58;
     }
-    if (__zq_cfg_get(27)) {   /* SAVE: 离场待机省电状态 (只读生命周期) */
+    if (__zq_cfg_get(27)) {   /* SAVE:          (      ) */
         const char *s = __na_game_alive && __na_game_alive() ? "ACT" : "IDL";
         __zq_draw_text(map, fb, x, y, (const u8 *)s, 3, fc, 1);
     }
 }
 
-/* 敌方英雄头像环状态与宏 (C 要求先定义后使用, 绘制/触摸链都在后半段引用).
- * 绘制函数 __zq_avtr_paint_late 定义在全部绘图原语之后, 此处仅留原型. */
+/*             (C         ,   /          ).
+ *      __zq_avtr_paint_late            ,       . */
 #define __ZQ_AVTR_MAX      8
 #define __ZQ_AVTR_R        86
 #define __ZQ_AVTR_HIT_R    54
 #define __ZQ_AVTR_ICON_R   26
-static int   __zq_avtr_on;           /* 1 = 头像环激活 */
-static int   __zq_avtr_n;            /* 当前环上头像数 */
+static int   __zq_avtr_on;           /* 1 =       */
+static int   __zq_avtr_n;            /*         */
 static int   __zq_avtr_cx, __zq_avtr_cy;
-static int   __zq_avtr_slots[__ZQ_AVTR_MAX];   /* 对应 __na_gt() 槽位 */
-static int   __zq_avtr_x[__ZQ_AVTR_MAX];       /* 头像中心 fb 坐标 */
+static int   __zq_avtr_slots[__ZQ_AVTR_MAX];   /*    __na_gt()    */
+static int   __zq_avtr_x[__ZQ_AVTR_MAX];       /*      fb    */
 static int   __zq_avtr_y[__ZQ_AVTR_MAX];
-static int   __zq_avtr_sel = -1;     /* 当前手指选中的环上序号 */
-static u32   __zq_moba_skills_mask = 0xf; /* 1/2/3/4 技能自瞄开关位图 (默认全开) */
+static int   __zq_avtr_sel = -1;     /*             */
+static u32   __zq_moba_skills_mask = 0xf; /* 1/2/3/4          (    ) */
 static int __zq_tgt_px(const struct nova_target *t, int is_y);
 static void __zq_avtr_paint_late(struct iosys_map *map,
                                  const struct drm_framebuffer *fb, u32 fourcc);
@@ -1155,7 +1155,7 @@ static void __zq_draw_cjk(struct iosys_map *map, const struct drm_framebuffer *f
 }
 
 /* draw one UTF-8 menu label: ASCII -> 5x7 scale2 (12px), CJK -> 16x16.
- * 汉字与 ASCII 混排不越格 (cell 78x26, 最多 4 汉字 = 64px). */
+ *     ASCII       (cell 78x26,    4    = 64px). */
 static void __zq_draw_menu_label(struct iosys_map *map, const struct drm_framebuffer *fb,
                                  u32 x, u32 y, const char *s, u32 word)
 {
@@ -1207,8 +1207,8 @@ static void __zq_draw_utf16(struct iosys_map *map, const struct drm_framebuffer 
     }
 }
 
-/* 世界坐标 (cm) -> fb 像素投影, 纯整数 Q16 (与 nova_aim.c __na_w2s 同公式).
- * 返回 1 = 在屏幕内, 0 = 背后/屏幕外. 全整数, 无浮点指令. */
+/*      (cm) -> fb     ,     Q16 (  nova_aim.c __na_w2s    ).
+ *    1 =     , 0 =   /   .    ,      . */
 static s32 __zq_f2q_d(const void *p)
 {
     u32 bits, exp, mant;
@@ -1261,11 +1261,11 @@ static int __zq_w2s_world(const u32 *m, const int wpos[3],
     return 1;
 }
 
-/* 灵动岛 (顶部中央胶囊): 视野内真人/人机 + 全图人数汇总.
- * 全部来自 __na_get_island_snap() 只读快照; 未校准的真人/人机保持 unknown,
- * 不伪造数字. 当宽度超出屏幕时整体左移保证不裁切. */
-/* 珍贵物资半透明背景 (背景颜色深度 0..100, 纯整数 alpha 混合, 无浮点).
- * 逐像素读回 fb 原像素, 与深灰/黑按深度混合; 深度=0 完全透明不写. */
+/*     (      ):      /   +       .
+ *      __na_get_island_snap()     ;       /     unknown,
+ *      .                  . */
+/*           (       0..100,     alpha   ,    ).
+ *       fb    ,    /      ;   =0       . */
 static void __zq_rl_fill(struct iosys_map *map, const struct drm_framebuffer *fb,
                          u32 x, u32 y, u32 w, u32 h, u32 depth, u32 fourcc)
 {
@@ -1293,10 +1293,10 @@ static void __zq_rl_fill(struct iosys_map *map, const struct drm_framebuffer *fb
     }
 }
 
-/* 珍贵物资竖列表: 空投枪(AWM/Mk14/Groza/M249/MG3/P90/AMR/M200) +
- * 特殊子弹(.300/.458) + 信号枪/信号弹/召唤信号枪/金叉/空投箱.
- * 数据源 __na_get_loot_snap() 只读快照 (flags bit3), 距离升序, 竖排显示
- * 名称 + 距离(m) + 打开状态. 支持拖动/缩放/背景深度/固定开关. */
+/*        :    (AWM/Mk14/Groza/M249/MG3/P90/AMR/M200) +
+ *     (.300/.458) +    /   /     /  /   .
+ *     __na_get_loot_snap()      (flags bit3),     ,     
+ *    +   (m) +     .     /  /    /    . */
 static void __zq_rare_list_paint(struct iosys_map *map,
                                  const struct drm_framebuffer *fb, u32 fourcc)
 {
@@ -1328,7 +1328,7 @@ static void __zq_rare_list_paint(struct iosys_map *map,
     for (li = 0; li < ls->n && li < NOVA_LOOT_MAX; li++)
         if (ls->item[li].flags & 8u)
             order[n++] = li;
-    /* 距离升序插入排序 (小数组, 无动态分配无浮点) */
+    /*          (   ,         ) */
     for (li = 1; li < n; li++) {
         int key = order[li], k = li - 1;
         while (k >= 0 && ls->item[order[k]].dist_m > ls->item[key].dist_m) {
@@ -1380,14 +1380,14 @@ static void __zq_island_paint(struct iosys_map *map,
     dim    = __zq_pixel(0xff909090u, fourcc);
     __zq_box(map, fb, cx, cy, cap_w, cap_h, bg, 1);
     __zq_box(map, fb, cx, cy, cap_w, cap_h, border, 0);
-    /* 第 1 行: 视野内 真人/人机 (未知计入真人栏位外单独提示) */
+    /*   1  :       /   (             ) */
     __zq_cstr(map, fb, cx + 10, cy + 5, "视野", human);
     __zq_num(map, fb, cx + 46, cy + 7, (s32)(is->vis_human + is->unknown), human, 1);
     __zq_cstr(map, fb, cx + 66, cy + 5, "真人", txt);
     __zq_num(map, fb, cx + 102, cy + 7, (s32)is->vis_human, human, 1);
     __zq_cstr(map, fb, cx + 128, cy + 5, "人机", txt);
     __zq_num(map, fb, cx + 164, cy + 7, (s32)is->vis_bot, bot, 1);
-    /* 第 2 行: 全图 真人 X 人机 Y | 总人数 */
+    /*   2  :       X    Y |     */
     __zq_cstr(map, fb, cx + 10, cy + 25, "全图", dim);
     __zq_cstr(map, fb, cx + 46, cy + 25, "真人", txt);
     __zq_num(map, fb, cx + 82, cy + 27, (s32)is->total_human, human, 1);
@@ -1400,9 +1400,9 @@ static void __zq_island_paint(struct iosys_map *map,
         __zq_cstr(map, fb, cx + 232, cy + 25, "未校准", dim);
 }
 
-/* 敌人掐投掷物预警: 显示"掐"动作 + 投掷物种类文字 + 引信倒计时.
- * 数据源 __na_get_pin_snap() (纯只读状态快照, 无 hook/注入);
- * 偏移未校准时 n=0, 绝不伪造倒计时. 绘制层级与稀有物资同级靠后. */
+/*         :   " "   +         +      .
+ *     __na_get_pin_snap() (       ,   hook/  );
+ *        n=0,        .              . */
 static void __zq_pin_warn_paint(struct iosys_map *map,
                                 const struct drm_framebuffer *fb, u32 fourcc)
 {
@@ -1426,7 +1426,7 @@ static void __zq_pin_warn_paint(struct iosys_map *map,
         if (dist_lim > 0 && it->dist_m > dist_lim) continue;
         x = __zq_fbits_to_px(&it->bx);
         y = __zq_fbits_to_px(&it->by);
-        /* 倒计时 = 引信总时长 - 已掐时长; 0 表示未知 */
+        /*     =       -     ; 0      */
         left_s = (it->fuse_ms > it->cook_ms)
                ? (it->fuse_ms - it->cook_ms + 999u) / 1000u : 0u;
         switch (it->kind) {
@@ -1437,7 +1437,7 @@ static void __zq_pin_warn_paint(struct iosys_map *map,
         case NOVA_PIN_STUN:  what = "闪光弹"; break;
         default:             what = "手雷";   break;
         }
-        /* 掐的动作提示框: 闪烁边框 + "掐"字 + 种类文字 + 倒计时 */
+        /*        :      + " "  +      +     */
         __zq_box(map, fb, x - 30, y - 56, 132, 22, col, 1);
         __zq_box(map, fb, x - 30, y - 56, 132, 22, warn, 0);
         __zq_cstr(map, fb, x - 24, y - 54, "掐", warn);
@@ -1456,8 +1456,8 @@ static void __zq_pin_warn_paint(struct iosys_map *map,
     }
 }
 
-/* 投掷物预测: 轨迹虚线 + 落点十字 + 范围圈 + 持续时间倒计时.
- * 数据源 __na_get_throw_snap() (真实只读快照或预测模式), 全整数投影. */
+/*      :      +      +     +        .
+ *     __na_get_throw_snap() (           ),      . */
 static void __zq_throw_paint(struct iosys_map *map,
                              const struct drm_framebuffer *fb, u32 fourcc)
 {
@@ -1510,22 +1510,22 @@ static void __zq_throw_paint(struct iosys_map *map,
             break;
         default: continue;
         }
-        /* 轨迹: 每隔一个点连一段虚线, 纯整数, 不写游戏内存 */
+        /*   :           ,    ,        */
         for (k = 1; k < (int)it->ntrail; k += 2) {
             u32 x0, y0, x1, y1;
             if (it->trail[k][0] == 0 && it->trail[k][1] == 0 &&
                 __zq_cfg_get(__NC_THSRC))
-                continue;   /* 预测模式: trail[].y 恒 0, 跳过投影以省算力 */
+                continue;   /*     : trail[].y   0,          */
             if (__zq_w2s_world(mvp, it->trail[k - 1], sw, sh, &x0, &y0) &&
                 __zq_w2s_world(mvp, it->trail[k], sw, sh, &x1, &y1))
                 __zq_line(map, fb, x0, y0, x1, y1, col, 1);
         }
         if (__zq_w2s_world(mvp, it->landing, sw, sh, &lx, &ly)) {
-            /* 落点十字 + 中心圈 */
+            /*      +     */
             __zq_line(map, fb, lx - 10, ly, lx + 10, ly, col, 1);
             __zq_line(map, fb, lx, ly - 10, lx, ly + 10, col, 1);
             __zq_circle(map, fb, lx, ly, 4, col);
-            /* 范围圈: 半径 Q16 米 -> cm -> 透视投影差得到真实像素半径 */
+            /*    :    Q16   -> cm ->               */
             if (rad_q > 0) {
                 int edge[3] = { it->landing[0] + (int)(rad_q / 65536) * 100,
                                 it->landing[1], it->landing[2] };
@@ -1534,7 +1534,7 @@ static void __zq_throw_paint(struct iosys_map *map,
                     s32 dx = (s32)ex - (s32)lx, dy = (s32)ey - (s32)ly;
                     rpx = (u32)__zq_isqrt((u32)(dx * dx + dy * dy));
                 } else {
-                    rpx = (u32)(rad_q >> 16) * 3; /* 投影退化: 3px/m 粗略回退 */
+                    rpx = (u32)(rad_q >> 16) * 3; /*     : 3px/m      */
                 }
                 if (rpx > 900) rpx = 900;
                 if (rpx >= 4)
@@ -1570,7 +1570,7 @@ static void __zq_num(struct iosys_map *map, const struct drm_framebuffer *fb,
     }
 }
 
-/* 整数显示: Q16 定点值的小数点前/后一位 (如 700 -> "7.0", 1500 -> "15.0") */
+/*     : Q16         /    (  700 -> "7.0", 1500 -> "15.0") */
 static void __zq_q16(struct iosys_map *map, const struct drm_framebuffer *fb,
                      u32 x, u32 y, s32 q, u32 word, u32 scale)
 {
@@ -1595,8 +1595,8 @@ static void __zq_q16(struct iosys_map *map, const struct drm_framebuffer *fb,
                        (const u8 *)&buf[i], 1, word, scale);
 }
 
-/* UTF-8 中文串绘制 (从 C 源码字面量直接取 3 字节码点, 查内嵌 16x16 字库).
- * 只用整数, 无浮点/无 locale; 字库缺字时静默跳过. */
+/* UTF-8       (  C          3     ,     16x16   ).
+ *     ,    /  locale;          . */
 static void __zq_cstr(struct iosys_map *map, const struct drm_framebuffer *fb,
                       u32 x, u32 y, const char *s, u32 word)
 {
@@ -1623,16 +1623,16 @@ static void __zq_cstr(struct iosys_map *map, const struct drm_framebuffer *fb,
 }
 
 /* ------------------------------------------------------------------ */
-/* shared radar (异地共享雷达) -- cfg id=5.                           */
-/* 圆盘画在屏幕左下角: 中心=本地玩家(箭头), 每个 peer 的敌人在盘上按    */
-/* 相对坐标打点; 红=可见 绿=遮挡(与骨骼一致). 队友用不同亮度区分.     */
-/* 坐标: peer.enemy.dx/dy 是「敌人 - 该peer自己」的世界厘米;            */
-/* 接收端本地玩家 self 从 __na_get_world_snap() 取; 若本端也有 peer 快照  */
-/* 则 peer.self - local_self 把队友整体平移到本端坐标系.               */
-/* 全部整数运算 (arm64 GKI -mgeneral-regs-only, 无浮点).                */
+/* shared radar (      ) -- cfg id=5.                           */
+/*          :   =    (  ),    peer            */
+/*       ;  =    =  (     ).          .     */
+/*   : peer.enemy.dx/dy      -  peer        ;            */
+/*         self   __na_get_world_snap()  ;       peer     */
+/*   peer.self - local_self              .               */
+/*        (arm64 GKI -mgeneral-regs-only,    ).                */
 /* ------------------------------------------------------------------ */
-#define __ZQ_RADAR_R      110     /* 雷达半径 fb 像素 */
-#define __ZQ_RADAR_RANGE  12000   /* 雷达覆盖半径, 世界厘米 (120m) */
+#define __ZQ_RADAR_R      110     /*      fb    */
+#define __ZQ_RADAR_RANGE  12000   /*       ,      (120m) */
 
 static void __zq_hok_radar_reset(void)
 {
@@ -1645,7 +1645,7 @@ static void __zq_radar_ring(struct iosys_map *map, const struct drm_framebuffer 
                              u32 cx, u32 cy, u32 r, u32 word)
 {
     s32 x, y, d;
-    /* 中点圆算法 (整数), 画 4 个象限的圆环像素 */
+    /*       (  ),   4          */
     x = (s32)r; y = 0; d = 1 - (s32)r;
     while (x >= y) {
         __zq_put_pixel(map, fb, (u32)((s32)cx + x), (u32)((s32)cy + y), word);
@@ -1672,7 +1672,7 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
     struct nova_world_snap *local;
     int n, i, j, lsx = 0, lsy = 0;
 
-    /* cfg88 共享雷达显示半径 (25..200m), 依此缩放圆盘半径与覆盖米数 */
+    /* cfg88          (25..200m),               */
     if (__ncfg_get_val) {
         s32 m = __ncfg_get_val(__NC_SHRNG);
         if (m >= 25 && m <= 200) {
@@ -1684,31 +1684,31 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
     cx = __ZQ_RADAR_MARGIN + rr;
     cy = fb->height - __ZQ_RADAR_MARGIN - rr;
     if (cx + rr >= fb->width || cy < rr)
-        return;                        /* fb 太小, 不画 */
+        return;                        /* fb   ,    */
     ring     = __zq_pixel(0xff808080, fourcc);
     self_dot = __zq_pixel(0xffffffff, fourcc);
-    enemy_v  = __zq_pixel(NOVA_COLOR_VISIBLE, fourcc);  /* 可见红 */
-    enemy_c  = __zq_pixel(NOVA_COLOR_COVER, fourcc);    /* 遮挡绿 */
+    enemy_v  = __zq_pixel(NOVA_COLOR_VISIBLE, fourcc);  /*     */
+    enemy_c  = __zq_pixel(NOVA_COLOR_COVER, fourcc);    /*     */
 
-    /* 背景+外圈+十字准线 */
+    /*   +  +     */
     __zq_circle(map, fb, cx, cy, rr, __zq_pixel(0xff101010, fourcc));
     __zq_radar_ring(map, fb, cx, cy, rr, ring);
     __zq_radar_ring(map, fb, cx, cy, rr / 2, __zq_pixel(0xff303030, fourcc));
     __zq_line(map, fb, cx - rr, cy, cx + rr, cy, ring, 1);
     __zq_line(map, fb, cx, cy - rr, cx, cy + rr, ring, 1);
 
-    /* 本地玩家: 中心白点 */
+    /*     :      */
     __zq_circle(map, fb, cx, cy, 3, self_dot);
 
-    /* 王者专属: 战局雷达 (cfg 15) + 实时视野敌人点 (cfg 16) + 可见/遮挡着色
-     * (cfg 19) + 防误触锁定 (cfg 20) + 地图比例 (21/22) + 技能状态 (cfg 18).
-     * 数据源 __na_get_world_snap() 为 nova_aim.c 只读 access_process_vm 快照,
-     * 零写入/零注入/hook. */
+    /*     :      (cfg 15) +         (cfg 16) +   /    
+     * (cfg 19) +       (cfg 20) +      (21/22) +      (cfg 18).
+     *     __na_get_world_snap()   nova_aim.c    access_process_vm   ,
+     *    /   /hook. */
     if (__zq_cfg_get(15) && __na_game_id && __na_game_id() == 2) {
         struct nova_world_snap *w;
         s32 r = __zq_hok_radar_r;
         s32 rng = __zq_hok_radar_range;
-        /* LOCK (20): 防误触锁定=左下固定; 解锁=右上可移动区 */
+        /* LOCK (20):      =    ;   =       */
         u32 cx2 = __zq_cfg_get(20)
                   ? __ZQ_RADAR_MARGIN + (u32)r
                   : fb->width - __ZQ_RADAR_MARGIN - (u32)r;
@@ -1729,7 +1729,7 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
                     int ey = READ_ONCE(w->e[ei].dy);
                     s32 px, py;
                     u32 col;
-                    /* FACTION (17): 阵营视角/镜像翻转 (只读坐标变换) */
+                    /* FACTION (17):     /     (      ) */
                     if (faction_on) { ex = -ex; ey = -ey; }
                     px = (s32)cx2 + ((s64)ex * r) / rng;
                     py = (s32)cy2 - ((s64)ey * r) / rng;
@@ -1742,8 +1742,8 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
                         __zq_circle(map, fb, (u32)px, (u32)py, 3, col);
                 }
             }
-            /* STAT (18): 对方状态只读摘要 — 可见/遮挡敌人数 + 最近敌人 HP,
-             * 全部来自 __na_gt() 只读快照, 无技能CD偏移时不伪造 CD 数字. */
+            /* STAT (18):              /      +      HP,
+             *      __na_gt()     ,    CD       CD   . */
             if (__zq_cfg_get(18)) {
                 int nt = 0, ti, nv = 0, nc = 0, hp = 0;
                 struct nova_target *tg = __na_gt ? __na_gt(&nt) : NULL;
@@ -1771,8 +1771,8 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
         }
     }
 
-    /* IPv6 直连链接: 画在雷达上方, 玩家肉眼读出手动发给朋友.
-     * 朋友用浏览器打开 http://[IPv6]:8080/ 直接连到本手机, 零中转/零进程. */
+    /* IPv6     :       ,             .
+     *          http://[IPv6]:8080/        ,    /   . */
     {
         char url[96];
         int ulen = 0;
@@ -1785,27 +1785,27 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
         }
     }
 
-    /* 本端 self 世界坐标 (用于把队友平移到本端坐标系) */
+    /*    self      (             ) */
     if (__na_get_world_snap) {
         local = __na_get_world_snap();
         if (local) { lsx = READ_ONCE(local->self_x); lsy = READ_ONCE(local->self_y); }
     }
 
     if (!__nk_get_peers)
-        return;                        /* net 驱动未编入: 只画空雷达 */
+        return;                        /* net      :       */
     n = __nk_get_peers(peers, NOVA_NET_PEER_MAX);
     if (n <= 0)
         return;
     for (i = 0; i < n; i++) {
         const struct nova_net_peer *p = &peers[i];
-        int ox = p->self_x - lsx, oy = p->self_y - lsy;  /* 队友相对本端偏移 */
+        int ox = p->self_x - lsx, oy = p->self_y - lsy;  /*          */
         int ne = (int)READ_ONCE(p->n_enemy);
         if (ne > NOVA_NET_PEER_ENEMY_MAX) ne = NOVA_NET_PEER_ENEMY_MAX;
         for (j = 0; j < ne; j++) {
-            /* 敌人在本端坐标系 = peer.self偏移 + 敌人相对peer偏移 */
+            /*          = peer.self   +     peer   */
             int ex = ox + p->enemies[j].dx;
             int ey = oy + p->enemies[j].dy;
-            /* 世界厘米 -> 雷达像素: x右为正, y上为正(故屏幕y取负) */
+            /*      ->     : x   , y   (   y  ) */
             s32 px = (s32)cx + ((s64)ex * rr) / rng;
             s32 py = (s32)cy - ((s64)ey * rr) / rng;
             u32 col = (p->enemies[j].color == NOVA_COLOR_COVER) ? enemy_c : enemy_v;
@@ -1817,9 +1817,9 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
 }
 
 /* ------------------------------------------------------------------ */
-/* 配件/子弹逐项单选子页 (VV 物品目录单选池, 39 配件 + 7 子弹).          */
-/* 打开 ATT/AMMO 后进入子页, 每个格子一项, 点按独立勾选/取消并记住.       */
-/* 全部数据来自 .rodata 静态表 nova_loot_catalog.h, 无动态分配.          */
+/*   /         (VV        , 39    + 7   ).          */
+/*    ATT/AMMO      ,       ,       /     .       */
+/*        .rodata     nova_loot_catalog.h,      .          */
 /* ------------------------------------------------------------------ */
 #define __ZQ_SUB_ROWS 6
 static const struct nova_loot_entry *__zq_sub_entry(u32 sub, u32 idx)
@@ -1871,7 +1871,7 @@ static void __zq_loot_paint_sub(struct iosys_map *map,
     u32 bg       = __zq_pixel(0xff000000, fourcc);
     u32 r, c, maxs = __zq_sub_max_scroll(sub);
     const char *title = (sub == __ZQ_SUB_AMMO) ? "子弹单独绘制" : "配件单独绘制";
-    /* 2 列 x 6 行: 每格 162px 宽, 可完整显示 8 个汉字中文名 */
+    /* 2   x 6  :    162px  ,       8        */
     u32 cols = 2, cellw = 162, gap = 4, gridx = __ZQ_PANEL_X + 6;
 
     if (scroll > maxs) { scroll = maxs; WRITE_ONCE(__zq_sub_scroll, maxs); }
@@ -1924,7 +1924,7 @@ static bool __zq_loot_touch_sub(int x, int y, int dy)
     u32 idx, c, r;
     const struct nova_loot_entry *e;
 
-    /* 上滑/下滑翻页 */
+    /*   /     */
     if (dy > 24 || dy < -24) {
         if (dy < 0) {
             u32 mx = __zq_sub_max_scroll(sub);
@@ -1934,7 +1934,7 @@ static bool __zq_loot_touch_sub(int x, int y, int dy)
         }
         return true;
     }
-    /* 点标题区返回主菜单 */
+    /*           */
     if ((u32)y < __ZQ_PANEL_Y + __ZQ_TAB_H &&
         (u32)x >= __ZQ_PANEL_X && (u32)x <= __ZQ_PANEL_X + __ZQ_PANEL_W) {
         WRITE_ONCE(__zq_sub, __ZQ_SUB_GRP(1));
@@ -1965,7 +1965,7 @@ static bool __zq_loot_touch_sub(int x, int y, int dy)
 }
 
 /* ------------------------------------------------------------------ */
-/* 分组子界面: 点主菜单功能名弹出, 内含完整开关与带数值的拖动滑条.       */
+/*      :          ,                .       */
 /* ------------------------------------------------------------------ */
 static void __zq_slider_val_str(u32 cid, s32 v, char *out, u32 cap)
 {
@@ -1973,7 +1973,7 @@ static void __zq_slider_val_str(u32 cid, s32 v, char *out, u32 cap)
     int neg = 0;
     u32 av;
     if (v < 0) { neg = 1; av = (u32)(-v); } else av = (u32)v;
-    /* Q16 值转小数显示 (初速/仰角/半径) */
+    /* Q16        (  /  /  ) */
     if (cid == 103 || cid == 106 || cid == 109 || cid == 112 ||
         cid == 120 || cid == 121 || cid == 122) {
         u32 ip = av / 65536u, fp = (av % 65536u) * 10u / 65536u;
@@ -2067,7 +2067,7 @@ static void __zq_paint_group_sub(struct iosys_map *map,
              __ZQ_PANEL_W, __ZQ_PANEL_H, bg, 1);
     __zq_box(map, fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
              __ZQ_PANEL_W, __ZQ_PANEL_H, bd, 0);
-    /* 顶栏: 分组中文名 + <返回 */
+    /*   :       + <   */
     __zq_box(map, fb, __ZQ_PANEL_X + 2, __ZQ_PANEL_Y + 2,
              __ZQ_PANEL_W - 4, __ZQ_TAB_H - 2, __zq_pixel(0xff3040c0, fourcc), 1);
     __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 8, __ZQ_PANEL_Y + 5,
@@ -2125,7 +2125,7 @@ static bool __zq_touch_group_sub(int x, int y, int dy)
     u32 scroll = READ_ONCE(__zq_sub_scroll);
     u32 idx, r, c, maxs;
     const struct __zq_widget *w;
-    /* 顶栏返回 */
+    /*      */
     if ((u32)y < __ZQ_PANEL_Y + __ZQ_TAB_H &&
         (u32)x >= __ZQ_PANEL_X && (u32)x <= __ZQ_PANEL_X + __ZQ_PANEL_W) {
         WRITE_ONCE(__zq_sub, __ZQ_SUB_NONE);
@@ -2149,7 +2149,7 @@ static bool __zq_touch_group_sub(int x, int y, int dy)
     w = __zq_group_widget(sub, idx);
     if (!w) return false;
     if (w->kind == __ZQ_W_SLIDER) {
-        /* 格子左半减,右半加; 若支持横向拖动以后可接入 */
+        /*      ,   ;              */
         int half = (int)((u32)(x - __ZQ_GRID_X) % (__ZQ_CELL_W + __ZQ_CELL_GAP));
         __zq_slider_step(w->cfg_id, half >= __ZQ_CELL_W / 2 ? 1 : -1);
         return true;
@@ -2182,7 +2182,7 @@ static bool __zq_touch_group_sub(int x, int y, int dy)
         }
         return true;
     }
-    /* 普通开关: 复用主菜单同一套副作用 (同步 aim/共享/自定义表/同步参数) */
+    /*     :             (   aim/  /    /    ) */
     {
         int cid = (int)w->cfg_id;
         int nv = __zq_cfg_get(cid) ? 0 : 1;
@@ -2202,7 +2202,7 @@ static bool __zq_touch_group_sub(int x, int y, int dy)
     return true;
 }
 
-/* ---- 追加绘制原语: 武器/职业图标位图 + 背敌360°箭头 + 巡查预警条 ---- */
+/* ----       :   /       +   360    +       ---- */
 static void __zq_wicon(struct iosys_map *map, const struct drm_framebuffer *fb,
                        u32 x, u32 y, u32 id, u32 word)
 {
@@ -2219,7 +2219,7 @@ static void __zq_wicon(struct iosys_map *map, const struct drm_framebuffer *fb,
         }
     }
 }
-/* 以准星为中心, 按 Q16 方向向量画背敌箭头 (带距离数字, 会变色) */
+/*       ,   Q16           (     ,    ) */
 static void __zq_back_arrows(struct iosys_map *map,
                              const struct drm_framebuffer *fb, u32 fourcc,
                              const struct nova_target *tg, int nt)
@@ -2244,7 +2244,7 @@ static void __zq_back_arrows(struct iosys_map *map,
             px = ax >> 16; py = ay >> 16;
             col = __zq_pixel(__ncfg_get()->color_back, fourcc);
             __zq_circle(map, fb, px, py, 3, col);
-            /* 箭头两翼: 从圆点向内后方张开, 指向外侧 (全无符号像素坐标) */
+            /*     :          ,      (        ) */
             tx = -(ux * 8);
             ty = -(uy * 8);
             __zq_line(map, fb, px, py,
@@ -2313,7 +2313,7 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
     btn    = __zq_pixel(0xffc00000, fourcc);   /* red   = exit */
 
     if (READ_ONCE(__zq_menu_open)) {
-        /* 子页退出条件: 关掉 ATT/AMMO 总开关自动退回主菜单 */
+        /*       :    ATT/AMMO            */
         if (READ_ONCE(__zq_sub) == __ZQ_SUB_ATT && !__zq_cfg_get(41))
             WRITE_ONCE(__zq_sub, __ZQ_SUB_GRP(1));
         if (READ_ONCE(__zq_sub) == __ZQ_SUB_AMMO && !__zq_cfg_get(42))
@@ -2323,14 +2323,14 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
         u32 page = READ_ONCE(__zq_page) % __ZQ_VTABS;
         u32 scroll = READ_ONCE(__zq_scroll);
         u32 tabw, t, c, r, rr;
-        /* 当前游戏专属菜单: aim 缺席/未识别回落 1(和平). */
+        /*         : aim   /      1(  ). */
         int gid = __na_game_id ? __na_game_id() : 1;
         const char *const *tabs = __zq_cur_tabs(gid);
         struct __zq_widget *widgets;
         u32 wn;
         widgets = __zq_cur_widgets(gid, &wn);
 
-        /* 配件/子弹勾选页 / 功能分组子页优先于主菜单绘制 (仅和平) */
+        /*   /      /                (   ) */
         if (gid == 1 && READ_ONCE(__zq_sub) != __ZQ_SUB_NONE) {
             if (__ZQ_SUB_IS_GRP(READ_ONCE(__zq_sub)))
                 __zq_paint_group_sub(&map[0], fb, fourcc);
@@ -2426,7 +2426,7 @@ after_menu:
                 if (nb > 14) nb = 14;
                 top = (by > bhpx / 2) ? by - bhpx / 2 : by;
 
-                /* 掩体变色 (cfg45 + VCOL/CCOL): 可见/遮挡两套颜色 */
+                /*      (cfg45 + VCOL/CCOL):   /       */
                 if (__ncfg_get_val && __ncfg_get && __ncfg_get_val(__NC_COVC)) {
                     u32 argb = t->visible ? __ncfg_get()->color_visible
                                           : __ncfg_get()->color_cover;
@@ -2435,8 +2435,8 @@ after_menu:
                     bw = __zq_pixel(argb, fourcc);
                 }
 
-                /* 出掩体红色颜色增强 (cfg134): 不画骨骼, 红色填充增强 +
-                 * 从屏幕顶部中央延伸到敌人头部的红色射线 (横屏以屏幕中心为准). */
+                /*           (cfg134):     ,        +
+                 *                     (         ). */
                 if (__ncfg_get_val && __ncfg_get_val(__NC_VISR) && t->visible) {
                     u32 red = __zq_pixel(0xffff2020, fourcc);
                     u32 hx = bx, hy = (nb > 0) ? __zq_fbits_to_px(&t->bones[0][1]) : top;
@@ -2448,12 +2448,12 @@ after_menu:
                     __zq_line(&map[0], fb, fb->width / 2, 0, hx, hy, red, 2);
                 }
 
-                /* BOX (id=2) : ##draw_box (VISR 开启且出掩体时让位给红增强框) */
+                /* BOX (id=2) : ##draw_box (VISR               ) */
                 if (__zq_cfg_get(2) && bwpx >= 4 && bhpx >= 4 &&
                     !(__ncfg_get_val && __ncfg_get_val(__NC_VISR) && t->visible))
                     __zq_box(&map[0], fb, bx - bwpx / 2, top, bwpx, bhpx, bw, 0);
 
-                /* SKELETON (id=1) : ##draw_bone (出掩体时不画骨骼) */
+                /* SKELETON (id=1) : ##draw_bone (        ) */
                 if (__zq_cfg_get(1) && nb >= 2 &&
                     !(__ncfg_get_val && __ncfg_get_val(__NC_VISR) && t->visible)) {
                     for (ei = 0; ei < 15; ei++) {
@@ -2501,8 +2501,8 @@ after_menu:
                              (top > 18) ? top - 18 : top, t->armor,
                              __zq_pixel(0xff00c0ff, fourcc), 1);
 
-                /* WEAPON (id=9) : 手持武器用图片(16x9 剪影)显示, 不显示文字.
-                 * 有图标 id 时画图标; 未识别武器不画文字, 保持纯图片语义. */
+                /* WEAPON (id=9) :        (16x9   )  ,      .
+                 *     id     ;          ,        . */
                 if (__zq_cfg_get(9) && t->wimg_id)
                     __zq_wicon(&map[0], fb, bx - 8, by + bhpx / 2 + 12,
                                t->wimg_id, __zq_pixel(0xffffc000, fourcc));
@@ -2513,7 +2513,7 @@ after_menu:
                         (t->team & 1) ? __zq_pixel(0xffff00ff, fourcc)
                                       : __zq_pixel(0xff00ffff, fourcc));
 
-                /* 追加绘制: 头甲 / 超体职业 / 手持武器图片 / 队伍分组 / KD / 淘汰王 */
+                /*     :    /      /        /      / KD /     */
                 if (__ncfg_get_val && __ncfg_get && __ncfg_palette) {
                 if (__ncfg_get_val(__NC_HHEAD) && t->head_lv >= 0)
                     __zq_num(&map[0], fb, bx - 14, top > 28 ? top - 28 : top,
@@ -2557,7 +2557,7 @@ after_menu:
                                    __zq_pixel(0xffffd000, fourcc), 1);
                 } /* __ncfg_get_val && __ncfg_get */
             }
-            /* 背敌 360° 箭头 (以准星为中心, 带距离, 变色) */
+            /*    360     (      ,    ,   ) */
             if (__ncfg_get_val && __ncfg_get && __ncfg_get_val(__NC_BACK))
                 __zq_back_arrows(&map[0], fb, fourcc, tg, nt);
         }
@@ -2568,13 +2568,13 @@ after_menu:
                         __zq_pixel(0xff00ff00, fourcc));
     }
 
-    /* ---- VV 物资绘制 (cfg40 总开关; cfg41/42 + 逐项位图过滤) ---- */
+    /* ---- VV      (cfg40    ; cfg41/42 +       ) ---- */
     if (__na_get_loot_snap && __na_lc_should_draw && __zq_cfg_get(40)) {
         struct nova_loot_snap *ls = __na_get_loot_snap();
         if (ls && ls->n > 0) {
             int li, pass;
-            /* 两遍绘制: pass0 普通物资, pass1 珍贵物资.
-             * 珍贵物资后画, 层级高于普通物资, 重叠时不被普通物资遮挡. */
+            /*     : pass0     , pass1     .
+             *       ,         ,            . */
             for (pass = 0; pass < 2; pass++)
             for (li = 0; li < ls->n && li < NOVA_LOOT_MAX; li++) {
                 const struct nova_loot_item *it = &ls->item[li];
@@ -2585,12 +2585,12 @@ after_menu:
                 ly = __zq_fbits_to_px(&it->by);
                 if (!__na_lc_should_draw(it->item_id, it->category))
                     continue;
-                /* 珍贵物资独立距离上限 (cfg143, 0=不限); 调试可调 */
+                /*            (cfg143, 0=  );      */
                 if (it->flags & 8u) {
                     s32 rmax = __zq_cfg_get(__NC_RLIST_DIST);
                     if (rmax > 0 && it->dist_m > rmax) continue;
                 }
-                /* 盒子最远 100m, 空投无限制; 其余沿用全局 LSTD */
+                /*      100m,      ;        LSTD */
                 if (it->category == NOVA_LC_BOX) {
                     if (it->dist_m > 100) continue;
                 } else if (it->category != NOVA_LC_AIRDROP &&
@@ -2599,7 +2599,7 @@ after_menu:
                            it->dist_m > __ncfg_get_val(__NC_LSTD)) {
                     continue;
                 }
-                /* 盒子/空投物资远程预览 (cfg129, bit2) */
+                /*   /         (cfg129, bit2) */
                 if (__ncfg_get_val && __ncfg_get_val(__NC_BPREV) &&
                     (it->flags & 4u)) {
                     u32 pc = __zq_pixel(0xffffd000, fourcc);
@@ -2617,7 +2617,7 @@ after_menu:
                                    strlen(it->name),
                                    __zq_pixel(it->color, fourcc),
                                    (u32)__ncfg_get_val(__NC_TXTZ));
-                /* 珍贵物资屏幕位置标注: 名称 + 距离(m) (cfg142, 默认开) */
+                /*           :    +   (m) (cfg142,    ) */
                 if ((it->flags & 8u) && __zq_cfg_get(__NC_RLIST_MK)) {
                     u32 mc = __zq_pixel(it->color, fourcc);
                     __zq_box(&map[0], fb, lx - 5, ly - 5, 12, 12, mc, 0);
@@ -2629,7 +2629,7 @@ after_menu:
                                  __zq_cfg_get(__NC_RLIST_DIST), mc, 1);
                     }
                 }
-                /* 空投打开状态 / 超体金叉是否已打开 (cfg130/131), 未打开显示 NO */
+                /*        /           (cfg130/131),       NO */
                 if (__ncfg_get_val(__NC_AOPEN) &&
                     it->category == NOVA_LC_AIRDROP)
                     __zq_cstr(&map[0], fb, lx + 6, ly + 8,
@@ -2646,21 +2646,21 @@ after_menu:
         }
     }
 
-    /* v4 珍贵物资竖列表 (空投枪/特殊弹/信号枪/金叉/空投箱, 安在物资绘制里) */
+    /* v4         (   /   /   /  /   ,        ) */
     if (__zq_cfg_get(__NC_RLIST) && __na_get_loot_snap)
         __zq_rare_list_paint(&map[0], fb, fourcc);
 
-    /* v5 敌人掐投掷物预警: 最后绘制, 层级高于普通/稀有物资, 不被遮挡 */
+    /* v5         :     ,       /    ,      */
     __zq_pin_warn_paint(&map[0], fb, fourcc);
 
-    /* 喷子闪镜两个自定义触摸区可视化 (QSV=98 默认开, QSB/QFB 抓取时实时跟随):
-     * 青色 = 开镜键区 (QSX/QSY), 橙红色 = 开火键区 (QFX/QFY);
-     * 十字准星 + 方框 + 坐标数字, 只画在 fb 上, 不吞触摸. */
+    /*                 (QSV=98    , QSB/QFB        ):
+     *    =      (QSX/QSY),     =      (QFX/QFY);
+     *      +    +     ,     fb  ,     . */
     if (__zq_cfg_get(98) || __zq_cfg_get(91) || __zq_cfg_get(95)) {
         s32 qx = __zq_cfg_get(92), qy = __zq_cfg_get(93);
         s32 fx = __zq_cfg_get(96), fy = __zq_cfg_get(97);
-        u32 sc = __zq_pixel(0xff00e5ff, fourcc);   /* 开镜: 青 */
-        u32 fc = __zq_pixel(0xffff5020, fourcc);   /* 开火: 橙红 */
+        u32 sc = __zq_pixel(0xff00e5ff, fourcc);   /*   :   */
+        u32 fc = __zq_pixel(0xffff5020, fourcc);   /*   :    */
         u32 dim = __zq_pixel(0xff202020, fourcc);
         if (qx > 0 && qy > 0) {
             u32 cx = (u32)qx, cy = (u32)qy;
@@ -2702,11 +2702,11 @@ after_menu:
         }
     }
 
-    /* SHARE radar (id=5 / cfg87) : 异地共享雷达 + IPv6 peer dots */
+    /* SHARE radar (id=5 / cfg87) :        + IPv6 peer dots */
     if (__zq_cfg_get(5))
         __zq_radar(&map[0], fb, fourcc);
 
-    /* 灵动岛 + 投掷物预测 (仅和平精英 gid=1) */
+    /*     +       (      gid=1) */
     {
         int gid = __na_game_id ? __na_game_id() : 1;
         if (gid == 1) {
@@ -2717,7 +2717,7 @@ after_menu:
         }
     }
 
-    /* v3 绘制: 载具 / 安全区 / 空投与金叉状态 (按各自 cfg 开关, 零偏移不画) */
+    /* v3   :    /     /         (    cfg   ,      ) */
     if (__ncfg_get_val && __ncfg_get_val(__NC_VEH) && __na_get_vehicle_snap) {
         struct nova_vehicle_snap *vs = __na_get_vehicle_snap();
         if (vs && vs->n > 0) {
@@ -2727,7 +2727,7 @@ after_menu:
                 const struct nova_vehicle_item *v = &vs->item[vi];
                 u32 vx = __zq_fbits_to_px(&v->bx), vy = __zq_fbits_to_px(&v->by);
                 s32 dd = cx - (s32)vx, ee = cy - (s32)vy;
-                u32 near = (s32)(dd * dd + ee * ee) < 360000 ? 1u : 0u; /* 准星600px内放大 */
+                u32 near = (s32)(dd * dd + ee * ee) < 360000 ? 1u : 0u; /*   600px    */
                 u32 col = __zq_pixel(0xff40e0ff, fourcc);
                 u32 box = near ? 26u : 12u;
                 u32 tx = vx + box / 2 + 4, sc = near ? 2 : 1;
@@ -2750,7 +2750,7 @@ after_menu:
             for (zi = 0; zi < zs->n && zi < NOVA_ZONE_MAX; zi++) {
                 const struct nova_zone_circle *c = &zs->c[zi];
                 u32 col = __zq_pixel(c->phase ? 0xff00a0ff : 0xff2060ff, fourcc);
-                /* 相对雷达中心按比例画圈(世界 cm -> 雷达像素, 无偏移校准时 n=0) */
+                /*            (   cm ->     ,        n=0) */
                 u32 rpx = (u32)(c->r / 200);
                 if (rpx > 4 && rpx < 400)
                     __zq_radar_ring(&map[0], fb, fb->width / 2, fb->height / 2,
@@ -2771,12 +2771,12 @@ after_menu:
         }
     }
 
-    /* 巡查预警 (cfg86): 只读启发式, 顶部黄条提示, 零日志 */
+    /*      (cfg86):      ,       ,     */
     if (__ncfg_get_val && __ncfg_get_val(__NC_PATROL) && __na_patrol_alert)
         __zq_draw_text(&map[0], fb, 16, 8, (const u8 *)"PATROL!", 7,
                        __zq_pixel(0xffff2020, fourcc), 2);
 
-    /* 按下技能弹出的敌方英雄头像环 (滑选精准锁定) */
+    /*                (      ) */
     if (__zq_avtr_on)
         __zq_avtr_paint(&map[0], fb, fourcc);
 
@@ -2785,9 +2785,9 @@ done:
     drm_gem_fb_vunmap(fb, map);
 }
 
-/* 敌方英雄头像环绘制: 圆环 + 头像剪影 + 名字首字符 + HP 条, 选中高亮.
- * 位于全部绘图原语之后, 全部来自 __na_gt() 只读快照的纯整数绘制,
- * 零 hook/零写游戏内存. */
+/*          :    +      +       + HP  ,     .
+ *           ,      __na_gt()           ,
+ *   hook/      . */
 static void __zq_avtr_paint_late(struct iosys_map *map,
                                  const struct drm_framebuffer *fb, u32 fourcc)
 {
@@ -2803,7 +2803,7 @@ static void __zq_avtr_paint_late(struct iosys_map *map,
     tg = __na_gt(NULL);
     if (!tg)
         return;
-    /* 中心细环表示技能原点 */
+    /*            */
     __zq_radar_ring(map, fb, __zq_avtr_cx, __zq_avtr_cy, 18, ring);
     for (i = 0; i < __zq_avtr_n; i++) {
         int slot = __zq_avtr_slots[i];
@@ -2811,18 +2811,18 @@ static void __zq_avtr_paint_late(struct iosys_map *map,
         u32 col = (i == __zq_avtr_sel) ? sel : ring;
         const struct nova_target *t = &tg[slot];
 
-        /* 头像外圈 + 选中加亮内圈 */
+        /*      +        */
         __zq_circle(map, fb, ax, ay, __ZQ_AVTR_ICON_R, col);
         __zq_circle(map, fb, ax, ay, __ZQ_AVTR_ICON_R - 2,
                     __zq_pixel(0xff181818, fourcc));
-        /* 英雄剪影: 头 + 肩 (纯几何, 无需真机头像资源) */
+        /*     :   +   (   ,         ) */
         __zq_circle(map, fb, ax, ay - 7, 6, head);
         __zq_box(map, fb, ax - 12, ay + 2, 24, 10, body, 1);
-        /* 敌方名字首字符 (若有) */
+        /*         (  ) */
         if (t->name[0])
             __zq_draw_text(map, fb, ax - 3, ay + 13,
                            (const u8 *)&t->name[0], 1, col, 1);
-        /* 血条 */
+        /*    */
         if (t->hp > 0) {
             u32 full = 36, hpfill = (t->hp >= 100) ? full : (full * (u32)t->hp) / 100;
             __zq_box(map, fb, ax - 18, ay + __ZQ_AVTR_ICON_R + 3,
@@ -2830,7 +2830,7 @@ static void __zq_avtr_paint_late(struct iosys_map *map,
             __zq_box(map, fb, ax - 18, ay + __ZQ_AVTR_ICON_R + 3,
                      hpfill, 3, __zq_pixel(0xff00c000, fourcc), 1);
         }
-        /* 指向目标真实位置的细线 */
+        /*             */
         __zq_line(map, fb, ax, ay,
                   __zq_tgt_px(t, 0), __zq_tgt_px(t, 1), col, 1);
     }
@@ -2891,15 +2891,15 @@ static void __zq_work_fn(struct work_struct *w)
 
     (void)w;
     __zq_hok_sample();
-    /* game lifecycle:游戏进程是唯一功能总开关(爸爸定).
-     * 开游戏→自动连接(__zq_rearm);关游戏→自动退出(__zq_do_exit).
-     * 上/下键只控制菜单显隐,不碰功能开关. */
+    /* game lifecycle:            (   ).
+     *         (__zq_rearm);        (__zq_do_exit).
+     *  /         ,      . */
     alive = __na_game_alive ? __na_game_alive() : 0;
     if (alive) {
         if (test_bit(0, &__zq_exited) || !READ_ONCE(__zq_en))
-            __zq_rearm();                       /* 开游戏: 自动连接 */
+            __zq_rearm();                       /*    :      */
     } else if (!test_bit(0, &__zq_exited) && READ_ONCE(__zq_en)) {
-        __zq_do_exit();                         /* 关游戏: 自动退出 */
+        __zq_do_exit();                         /*    :      */
     }
 
     if (READ_ONCE(__zq_en)) {
@@ -2924,7 +2924,7 @@ static struct hrtimer __zq_poll_timer;
 
 static enum hrtimer_restart __zq_poll_fn(struct hrtimer *t)
 {
-    /* 无条件调度:即使游戏未开(en=0)也要低功耗探测游戏何时启动 */
+    /*      :      (en=0)              */
     if (!test_and_set_bit(0, &__zq_busy))
         schedule_work(&__zq_work);
     hrtimer_forward_now(t, ms_to_ktime(__zq_next_delay_ms()));
@@ -2943,8 +2943,8 @@ static void __zq_do_exit(void)
     WRITE_ONCE(__zq_menu_open, 0);
 }
 
-/* 游戏开→自动连接:清掉退出锁 + 打开 HUD.由 workqueue(进程上下文)调用;
- * 只用 clear_bit/WRITE_ONCE 原子原语.按键不再控制功能开关. */
+/*         :      +    HUD.  workqueue(     )  ;
+ *    clear_bit/WRITE_ONCE     .          . */
 static void __zq_rearm(void)
 {
     clear_bit(0, &__zq_exited);
@@ -2968,8 +2968,8 @@ static int __zq_tx[__ZQ_SLOTS], __zq_ty[__ZQ_SLOTS];
 static int __zq_slot;
 static unsigned long __zq_touch_active;   /* bit0 = a finger is down */
 
-/* 珍贵物资竖列表的拖拽/缩放编辑态 (仅未固定时生效, 固定后完全透传游戏):
- * 0=空闲 1=拖动整体 2=右下角拖大小. __zq_rl_* 与 cfg137..140 同步. */
+/*           /      (       ,          ):
+ * 0=   1=     2=      . __zq_rl_*   cfg137..140   . */
 #define __ZQ_RL_MIN_W  240
 #define __ZQ_RL_MIN_H  160
 #define __ZQ_RL_EDGE   48
@@ -2984,16 +2984,16 @@ static void __zq_rl_geom(struct iosys_map *map, const struct drm_framebuffer *fb
     int lw = __zq_cfg_get(__NC_RLIST_W);
     int lh = __zq_cfg_get(__NC_RLIST_H);
     (void)map;
-    if (lw < __ZQ_RL_MIN_W) lw = (int)(w * 38 / 100);   /* 默认右侧 38% 宽 */
+    if (lw < __ZQ_RL_MIN_W) lw = (int)(w * 38 / 100);   /*      38%   */
     if (lw < __ZQ_RL_MIN_W) lw = __ZQ_RL_MIN_W;
     if (lw > (int)w - 16) lw = (int)w - 16;
-    if (lh < __ZQ_RL_MIN_H) lh = (int)(h * 22 / 100);   /* 默认顶部下方 22% 高 */
+    if (lh < __ZQ_RL_MIN_H) lh = (int)(h * 22 / 100);   /*        22%   */
     if (lh < __ZQ_RL_MIN_H) lh = __ZQ_RL_MIN_H;
     if (lh > (int)h - 60) lh = (int)h - 60;
-    if (x <= 0) x = (int)w - lw - 12;                   /* 默认靠右 */
+    if (x <= 0) x = (int)w - lw - 12;                   /*      */
     if (x < 4) x = 4;
     if (x + lw > (int)w - 4) x = (int)w - lw - 4;
-    if (y <= 0) y = 60;                                 /* 默认灵动岛下方 */
+    if (y <= 0) y = 60;                                 /*         */
     if (y < 4) y = 4;
     if (y + lh > (int)h - 4) y = (int)h - lh - 4;
     __zq_rl_x = x; __zq_rl_y = y;
@@ -3006,7 +3006,7 @@ static int __zq_rl_begin(int x, int y)
     __zq_rl_drag = 0;
     if (!__zq_cfg_get(__NC_RLIST) || __zq_cfg_get(__NC_RLIST_FX))
         return 0;
-    /* 无 fb 上下文时按当前屏幕尺寸推算默认几何 */
+    /*   fb                   */
     {
         u32 w = READ_ONCE(__zq_fb_w), h = READ_ONCE(__zq_fb_h);
         int lw = __zq_cfg_get(__NC_RLIST_W);
@@ -3033,10 +3033,10 @@ static int __zq_rl_begin(int x, int y)
     my = __zq_rl_y + __zq_rl_h;
     if (x >= mx - __ZQ_RL_EDGE && y >= my - __ZQ_RL_EDGE &&
         x <= mx + __ZQ_RL_EDGE && y <= my + __ZQ_RL_EDGE) {
-        __zq_rl_drag = 2;                    /* 右下角 -> 缩放 */
+        __zq_rl_drag = 2;                    /*     ->    */
     } else if (x >= __zq_rl_x && x <= mx &&
                y >= __zq_rl_y && y <= my) {
-        __zq_rl_drag = 1;                    /* 框内 -> 拖动 */
+        __zq_rl_drag = 1;                    /*    ->    */
     } else {
         return 0;
     }
@@ -3108,20 +3108,20 @@ static void __zq_map_touch(int *x, int *y)
 /* down coords (recorded on first finger-down) for vertical-swipe detect */
 static int __zq_dn_x, __zq_dn_y;
 static u32 __zq_dn_valid;            /* origin captured for current gesture */
-/* MOBA 落点吸附手势状态 (爸爸定义: 按下技能→虚拟触摸按下并拖向敌人,
- * 松手→抬起虚拟触点释放技能). 按住期间 60Hz 实时跟随预判落点. */
-static int __zq_moba_gesture;        /* 1 = 当前技能按住态已接管 */
+/* MOBA          (    :                 ,
+ *              ).      60Hz         . */
+static int __zq_moba_gesture;        /* 1 =            */
 static int __zq_moba_sx, __zq_moba_sy, __zq_moba_ex, __zq_moba_ey;
-static int __zq_moba_skill;          /* 当前按下的是 1/2/3/4 哪个技能槽 (0..3) */
+static int __zq_moba_skill;          /*        1/2/3/4       (0..3) */
 
-/* 按下技能时弹出敌方英雄头像环, 手指滑到哪颗头像就精准锁谁.
- * 状态与宏见文件前部, 此处仅实现布局/命中/滑选逻辑. */
-/* 敌人屏幕坐标 (Q16 px -> fb px), __na_gt() 冻结快照只读 */
+/*               ,              .
+ *          ,        /  /    . */
+/*        (Q16 px -> fb px), __na_gt()        */
 static int __zq_tgt_px(const struct nova_target *t, int is_y)
 {
     return __zq_fbits_to_px(is_y ? &t->by : &t->bx);
 }
-/* 按按下点算头像环布局 (atomic 可用, 无 sleep) */
+/*            (atomic   ,   sleep) */
 static void __zq_avtr_clear(void)
 {
     __zq_avtr_on = 0;
@@ -3141,7 +3141,7 @@ static void __zq_avtr_build(int sx, int sy)
         return;
     __zq_avtr_cx = sx;
     __zq_avtr_cy = sy;
-    /* 先数可见敌人, 再按可见数均匀排布 (避免 idx 大留空位) */
+    /*       ,           (   idx     ) */
     for (i = 0; i < cnt && n < __ZQ_AVTR_MAX; i++)
         if (tg[i].visible) n++;
     if (!n)
@@ -3169,7 +3169,7 @@ static void __zq_avtr_build(int sx, int sy)
     __zq_avtr_n = n;
     __zq_avtr_on = (n > 0);
 }
-/* 手指滑动命中头像环: 返回命中的 __na_gt() 槽位, -1 = 未命中 */
+/*          :       __na_gt()   , -1 =     */
 static int __zq_avtr_hit(int x, int y)
 {
     int i, best = -1;
@@ -3183,7 +3183,7 @@ static int __zq_avtr_hit(int x, int y)
     }
     return best;
 }
-/* 滑动中实时判定: 滑到头像 → 立即精准锁该敌人, 虚拟触点零延迟跟进 */
+/*        :                ,           */
 static void __zq_avtr_move(int raw_x, int raw_y)
 {
     struct nova_target *tg;
@@ -3198,18 +3198,18 @@ static void __zq_avtr_move(int raw_x, int raw_y)
     tg = __na_gt(NULL);
     if (!tg || !tg[slot].visible)
         return;
-    __zq_moba_gesture = 1;         /* 已锁定 → 松手仍走虚拟触点释放 */
+    __zq_moba_gesture = 1;         /*                  */
     __ni_moba_select(slot, __zq_tgt_px(&tg[slot], 0),
                      __zq_tgt_px(&tg[slot], 1));
 }
 
-/* ---- 喷子开火自动闪镜 (两个可拖自定义触摸区: 开镜键 + 开火键) ----
- * 校准: QSB=91 拖到开镜键 → 定格到 QSX/QSY(92/93);
- *       QFB=95 拖到开火键 → 定格到 QFX/QFY(96/97). 自动保存.
- * 触发: 手持喷子 (__na_is_shotgun 只读判定) + QSC=90 开 + 两个坐标均已校准,
- *      真手指按下落在自定义开火区内 (48px 半径) → 虚拟触点短点开镜键 QSD ms
- *      → 闪镜效果. 手指离开开火区立即恢复腰射, 不猜开火区域/不扫描枪口火焰.
- * 全程原子 filter 上下文无 sleep, 实际按下/抬起由 nova_inject.c 工作队列执行. */
+/* ----          (          :     +    ) ----
+ *   : QSB=91             QSX/QSY(92/93);
+ *       QFB=95             QFX/QFY(96/97).     .
+ *   :      (__na_is_shotgun     ) + QSC=90   +         ,
+ *                     (48px   )             QSD ms
+ *            .              ,       /       .
+ *      filter      sleep,     /    nova_inject.c       . */
 static void __zq_qs_cal_move(int x, int y)
 {
     if (READ_ONCE(__zq_menu_open) || x < 0 || y < 0)
@@ -3225,8 +3225,8 @@ static void __zq_qs_cal_move(int x, int y)
 }
 static void __zq_qs_cal_done(void)
 {
-    if (__zq_cfg_get(91)) __zq_cfg_set(91, 0);   /* 定格开镜键坐标 */
-    if (__zq_cfg_get(95)) __zq_cfg_set(95, 0);   /* 定格开火键坐标 */
+    if (__zq_cfg_get(91)) __zq_cfg_set(91, 0);   /*         */
+    if (__zq_cfg_get(95)) __zq_cfg_set(95, 0);   /*         */
 }
 static void __zq_qs_on_fire(int x, int y)
 {
@@ -3242,7 +3242,7 @@ static void __zq_qs_on_fire(int x, int y)
     fx = __zq_cfg_get(96); fy = __zq_cfg_get(97);
     if (qx <= 0 || qy <= 0 || fx <= 0 || fy <= 0)
         return;
-    /* 精确命中自定义开火区 (48px 半径) 才算开火 */
+    /*            (48px   )      */
     dx = x - fx; if (dx < 0) dx = -dx;
     dy = y - fy; if (dy < 0) dy = -dy;
     if (dx > 48 || dy > 48)
@@ -3266,13 +3266,13 @@ static void __zq_touch_down_mark(void)
     __zq_dn_x = x;
     __zq_dn_y = y;
     WRITE_ONCE(__zq_dn_valid, 1);
-    if (__zq_rl_begin(x, y))         /* 珍贵物资列表: 拖动/缩放 (未固定时) */
+    if (__zq_rl_begin(x, y))         /*       :   /   (    ) */
         return;
-    __zq_qs_on_fire(x, y);           /* 喷子开火 -> 虚拟点一下开镜键 (闪镜) */
+    __zq_qs_on_fire(x, y);           /*      ->          (  ) */
 
-    /* MAIM: 按下技能键即零延迟吸附到最近可见预判敌人坐标, 按住期间实时跟随,
-     * 松手释放. 菜单展开时落在面板内的手势一律直通 (不抢菜单操作).
-     * 该技能独立开关关闭时直通, 不吸附不吞手势. */
+    /* MAIM:                       ,         ,
+     *     .                   (      ).
+     *             ,        . */
     __zq_moba_gesture = 0;
     __zq_moba_skill = -1;
     __zq_avtr_clear();
@@ -3286,7 +3286,7 @@ static void __zq_touch_down_mark(void)
                       (u32)y <  __ZQ_PANEL_Y + __ZQ_PANEL_H;
         if (in_menu)
             return;
-        /* 仅底部技能栏 (约下 38% 屏幕) 识别 1/2/3/4 技能槽, 按 x 均分四份 */
+        /*        (   38%   )    1/2/3/4    ,   x      */
         s = -1;
         if (__zq_fb_h && (u32)y >= __zq_fb_h * 62 / 100 && __zq_fb_w) {
             int q = (int)(((s64)x * 4) / __zq_fb_w);
@@ -3295,13 +3295,13 @@ static void __zq_touch_down_mark(void)
         }
         __zq_moba_skill = s;
         if (s >= 0 && !__na_moba_skill_allowed(s))
-            return;                    /* 该技能关了 → 完全直通, 无自瞄 */
+            return;                    /*             ,     */
         if (__na_moba_snap(&ex, &ey)) {
             __zq_moba_sx = x; __zq_moba_sy = y;
             __zq_moba_ex = ex; __zq_moba_ey = ey;
             __zq_moba_gesture = 1;
-            __ni_moba_press(x, y, ex, ey);  /* 按下技能键, 零延迟跳到预判点 */
-            __zq_avtr_build(x, y);          /* 弹出敌方英雄头像环 */
+            __ni_moba_press(x, y, ex, ey);  /*      ,          */
+            __zq_avtr_build(x, y);          /*           */
         }
     }
 }
@@ -3343,7 +3343,7 @@ static bool __zq_on_touch_up(void)
         return false;
     if (!READ_ONCE(__zq_en) || READ_ONCE(__zq_gesture_locked))
         return false;
-    /* 菜单隐藏时整屏触摸直通游戏,绝不吞 (爸爸铁律). */
+    /*              ,    (    ). */
     if (!READ_ONCE(__zq_menu_open))
         return false;
 
@@ -3355,7 +3355,7 @@ static bool __zq_on_touch_up(void)
         dy = have_dn ? y - __zq_dn_y : 0;
     }
 
-    /* 子界面优先接管触摸: 分组子界面 vs 配件/子弹逐项勾选页 */
+    /*          :       vs   /        */
     if (gid == 1 && READ_ONCE(__zq_sub) != __ZQ_SUB_NONE) {
         if (__ZQ_SUB_IS_GRP(READ_ONCE(__zq_sub)))
             return __zq_touch_group_sub(x, y, dy);
@@ -3409,16 +3409,16 @@ static bool __zq_on_touch_up(void)
         int nv = __zq_cfg_get(cid) ? 0 : 1;
         __zq_cfg_set(cid, nv);
         if (cid == 5 || cid == 87) {
-            /* SHARE(cfg5/87) 同步: 共享雷达 IPv6 peer + 持久化 */
+            /* SHARE(cfg5/87)   :      IPv6 peer +     */
             __zq_cfg_set(5, nv);
             __zq_cfg_set(87, nv);
             if (__nh_set_enabled) __nh_set_enabled(nv);
         }
         else if (cid == 30 && __na_set_moba_aim) {
-            __na_set_moba_aim(nv);           /* MAIM -> MOBA 落点吸附自瞄 */
+            __na_set_moba_aim(nv);           /* MAIM -> MOBA        */
             if (!nv) __zq_avtr_clear();
         } else if (cid >= 31 && cid <= 34 && __na_set_moba_skills) {
-            /* 1/2/3/4 技能独立开关 -> 同步 mask 到 aim.c */
+            /* 1/2/3/4        ->    mask   aim.c */
             u32 mask = READ_ONCE(__zq_moba_skills_mask);
             if (nv) mask |=  (1u << (cid - 31));
             else    mask &= ~(1u << (cid - 31));
@@ -3430,21 +3430,21 @@ static bool __zq_on_touch_up(void)
         else if (cid == 13 && __na_set_recoil_en)
             __na_set_recoil_en(nv);          /* FPS REC -> aim.c real switch */
         else if (cid == 23)
-            WRITE_ONCE(__zq_swallow_en, nv); /* PEN -> 触控穿透状态位 */
+            WRITE_ONCE(__zq_swallow_en, nv); /* PEN ->         */
         else if (cid == 24)
-            WRITE_ONCE(__zq_vkey_en, nv);    /* VKEY = 音量键呼出/隐藏菜单使能 */
-        else if (cid == 28) {                /* HOME -> 重置雷达位置/比例 */
+            WRITE_ONCE(__zq_vkey_en, nv);    /* VKEY =      /       */
+        else if (cid == 28) {                /* HOME ->       /   */
             __zq_hok_radar_reset();
             __zq_cfg_set(20, 0);
         }
-        else if (cid == 40 && nv) {          /* LOOT -> 物资总开关 */
+        else if (cid == 40 && nv) {          /* LOOT ->       */
             __na_lc_att_select_all();
             __na_lc_ammo_select_all();
         }
-        /* cfg62/63: 从 /data/local/tmp/nova_cfg.txt 加载自定义物资/类名锁列表 */
+        /* cfg62/63:   /data/local/tmp/nova_cfg.txt        /      */
         else if (cid == 62 || cid == 63)
             __zq_load_custom((cid == 62) ? 0 : 1);
-        /* cfg64..71: 腰射/开镜自定义参数 -> 映射到 nova_aim_profile Q16 */
+        /* cfg64..71:   /        ->     nova_aim_profile Q16 */
         else if (cid >= 64 && cid <= 71)
             __zq_sync_aim_profile();
         break;
@@ -3461,65 +3461,65 @@ static bool __zq_on_touch_up(void)
             if (v > 100) __zq_cfg_set(124, 100);
         }
         if (widgets[idx].cfg_id >= 50 && widgets[idx].cfg_id <= 52) {
-            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /* 颜色 0..9 */
+            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /*    0..9 */
             if (v > 9) __zq_cfg_set(widgets[idx].cfg_id, 0);
         }
         if (widgets[idx].cfg_id == 101 ||
             (widgets[idx].cfg_id >= 115 && widgets[idx].cfg_id <= 118)) {
-            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /* 灵动岛/投掷物配色 0..9 */
+            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /*    /      0..9 */
             if (v > 9) __zq_cfg_set(widgets[idx].cfg_id, 0);
         }
-        if (widgets[idx].cfg_id == 61) {          /* LCOL 0..9 (9=物品原色) */
+        if (widgets[idx].cfg_id == 61) {          /* LCOL 0..9 (9=    ) */
             s32 v = __zq_cfg_get(61);
             if (v > 9) __zq_cfg_set(61, 0);
         }
-        if (widgets[idx].cfg_id == 88) {          /* 共享雷达半径 25..200m */
+        if (widgets[idx].cfg_id == 88) {          /*        25..200m */
             s32 v = __zq_cfg_get(88);
             if (v > 200) __zq_cfg_set(88, 200);
         }
         if (widgets[idx].cfg_id == 103 || widgets[idx].cfg_id == 106 ||
             widgets[idx].cfg_id == 109 || widgets[idx].cfg_id == 112) {
-            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /* 半径 Q16 米 1..30m */
+            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /*    Q16   1..30m */
             if (v > 3000) __zq_cfg_set(widgets[idx].cfg_id, 3000);
         }
         if (widgets[idx].cfg_id == 107 || widgets[idx].cfg_id == 110 ||
             widgets[idx].cfg_id == 113) {
-            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /* 持续秒数 1..120 */
+            s32 v = __zq_cfg_get(widgets[idx].cfg_id);  /*      1..120 */
             if (v > 120) __zq_cfg_set(widgets[idx].cfg_id, 120);
         }
-        if (widgets[idx].cfg_id == 104) {          /* 轨迹采样点 6..32 */
+        if (widgets[idx].cfg_id == 104) {          /*       6..32 */
             s32 v = __zq_cfg_get(104);
             if (v > NOVA_TRAIL_MAX) __zq_cfg_set(104, NOVA_TRAIL_MAX);
         }
-        if (widgets[idx].cfg_id == 114) {          /* 投掷物显示距离 0..300m */
+        if (widgets[idx].cfg_id == 114) {          /*         0..300m */
             s32 v = __zq_cfg_get(114);
             if (v > 300) __zq_cfg_set(114, 300);
         }
-        if (widgets[idx].cfg_id == 120) {          /* 预测初速 Q16 m/s 5..60 */
+        if (widgets[idx].cfg_id == 120) {          /*      Q16 m/s 5..60 */
             s32 v = __zq_cfg_get(120);
             if (v > 600000) __zq_cfg_set(120, 600000);
         }
-        if (widgets[idx].cfg_id == 121) {          /* 预测仰角 Q16 度 5..80 */
+        if (widgets[idx].cfg_id == 121) {          /*      Q16   5..80 */
             s32 v = __zq_cfg_get(121);
             if (v > 800000) __zq_cfg_set(121, 800000);
         }
-        if (widgets[idx].cfg_id == 122) {          /* 预测飞行时长 Q16 秒 0.5..10 */
+        if (widgets[idx].cfg_id == 122) {          /*        Q16   0.5..10 */
             s32 v = __zq_cfg_get(122);
             if (v > 100000) __zq_cfg_set(122, 100000);
         }
-        if (widgets[idx].cfg_id == 141) {   /* RLBG 背景深度 0..100 (每次+10) */
+        if (widgets[idx].cfg_id == 141) {   /* RLBG      0..100 (  +10) */
             s32 v = __zq_cfg_get(141);
             v = (v / 10 + 1) * 10;
             if (v > 100) v = 0;
             __zq_cfg_set(141, v);
         }
-        if (widgets[idx].cfg_id == 143) {   /* RLIST_DIST 0..1000m, 每次+10, 0=不限 */
+        if (widgets[idx].cfg_id == 143) {   /* RLIST_DIST 0..1000m,   +10, 0=   */
             s32 v = __zq_cfg_get(143);
             v += 10;
             if (v > 1000) v = 0;
             __zq_cfg_set(143, v);
         }
-        if (widgets[idx].cfg_id == 147) {   /* 掐雷预警距离 0..300m, 每次+10, 0=不限 */
+        if (widgets[idx].cfg_id == 147) {   /*        0..300m,   +10, 0=   */
             s32 v = __zq_cfg_get(147);
             v += 10;
             if (v > 300) v = 0;
@@ -3527,7 +3527,7 @@ static bool __zq_on_touch_up(void)
         }
         if (widgets[idx].cfg_id >= 64 && widgets[idx].cfg_id <= 71)
             __zq_sync_aim_profile();
-        if (widgets[idx].cfg_id == 21) {     /* SCL+ 地图比例放大 */
+        if (widgets[idx].cfg_id == 21) {     /* SCL+        */
             __zq_hok_radar_r += 12;
             if (__zq_hok_radar_r > 190) __zq_hok_radar_r = 190;
             __zq_hok_radar_range = __ZQ_RADAR_RANGE * __ZQ_RADAR_R
@@ -3555,19 +3555,19 @@ static bool __zq_on_touch_up(void)
             widgets[idx].cfg_id == 113)
             if (__zq_cfg_get(widgets[idx].cfg_id) < 1)
                 __zq_cfg_set(widgets[idx].cfg_id, 1);
-        if (widgets[idx].cfg_id == 141) {   /* RLBG 背景深度 100..0 (每次-10) */
+        if (widgets[idx].cfg_id == 141) {   /* RLBG      100..0 (  -10) */
             s32 v = __zq_cfg_get(141);
             v = ((v + 9) / 10 - 1) * 10;
             if (v < 0) v = 100;
             __zq_cfg_set(141, v);
         }
-        if (widgets[idx].cfg_id == 143) {   /* RLIST_DIST 1000..0, 每次-10, 0=不限 */
+        if (widgets[idx].cfg_id == 143) {   /* RLIST_DIST 1000..0,   -10, 0=   */
             s32 v = __zq_cfg_get(143);
             v -= 10;
             if (v < 0) v = 1000;
             __zq_cfg_set(143, v);
         }
-        if (widgets[idx].cfg_id == 147) {   /* 掐雷预警距离 300..0, 每次-10, 0=不限 */
+        if (widgets[idx].cfg_id == 147) {   /*        300..0,   -10, 0=   */
             s32 v = __zq_cfg_get(147);
             v -= 10;
             if (v < 0) v = 300;
@@ -3575,7 +3575,7 @@ static bool __zq_on_touch_up(void)
         }
         if (widgets[idx].cfg_id >= 64 && widgets[idx].cfg_id <= 71)
             __zq_sync_aim_profile();
-        if (widgets[idx].cfg_id == 22) {     /* SCL- 地图比例缩小 */
+        if (widgets[idx].cfg_id == 22) {     /* SCL-        */
             __zq_hok_radar_r -= 12;
             if (__zq_hok_radar_r < 60) __zq_hok_radar_r = 60;
             __zq_hok_radar_range = __ZQ_RADAR_RANGE * __ZQ_RADAR_R
@@ -3591,7 +3591,7 @@ static bool __zq_on_touch_up(void)
 /* ------------------------------------------------------------------ */
 /* input filter -- pass-through for volume/non-panel, swallow on widget */
 /* ------------------------------------------------------------------ */
-/* 初值已在 269 行前置声明处定义 (static u32 __zq_swallow_en, __zq_vkey_en;) */
+/*      269          (static u32 __zq_swallow_en, __zq_vkey_en;) */
 
 static bool __zq_flt(struct input_handle *h, unsigned int type,
                      unsigned int code, int value)
@@ -3638,17 +3638,17 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
         if (code == ABS_MT_TRACKING_ID && value < 0) {
             bool hit;
             if (__zq_rl_end())
-                return true;            /* 列表拖动/缩放手势吞掉, 不误触游戏 */
+                return true;            /*     /      ,       */
             if (__zq_cfg_get(91) || __zq_cfg_get(95)) {
                 __zq_qs_cal_done();
-                return true;            /* 校准手势吞掉, 不误触游戏 */
+                return true;            /*       ,       */
             }
             if (__zq_moba_gesture) {
                 __zq_moba_gesture = 0;
                 __zq_avtr_clear();
                 if (__ni_moba_release)
-                    __ni_moba_release();    /* 松手 → 抬起虚拟触点 → 技能释放 */
-                return true;                /* 吞掉原始手势, 游戏只见到一次施法 */
+                    __ni_moba_release();    /*                    */
+                return true;                /*       ,           */
             }
             hit = __zq_on_touch_up();
             return (__zq_swallow_en && hit);
@@ -3675,7 +3675,7 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
                     __zq_moba_gesture = 0;
                     __zq_avtr_clear();
                     if (__ni_moba_release)
-                        __ni_moba_release(); /* 松手 → 抬起虚拟触点 → 技能释放 */
+                        __ni_moba_release(); /*                    */
                     return true;
                 }
                 hit = __zq_on_touch_up();
@@ -3683,17 +3683,17 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
             }
         }
 
-        /* 音量键对(纯按键交互,无悬浮球,无手动退出):
-         * 上键=呼出功能菜单,下键=隐藏功能菜单.功能开关由游戏进程
-         * 生命周期决定(开游戏自动连接/关游戏自动退出),按键只管菜单.
-         * 系统音量照常透传. */
+        /*     (     ,    ,     ):
+         *   =      ,  =      .         
+         *       (       /       ),      .
+         *         . */
         if (code == KEY_VOLUMEUP) {
             if (value == 1 && READ_ONCE(__zq_vkey_en))
-                WRITE_ONCE(__zq_menu_open, 1);      /* 呼出功能菜单 */
+                WRITE_ONCE(__zq_menu_open, 1);      /*        */
             return false;
         } else if (code == KEY_VOLUMEDOWN) {
             if (value == 1 && READ_ONCE(__zq_vkey_en))
-                WRITE_ONCE(__zq_menu_open, 0);      /* 隐藏功能菜单 */
+                WRITE_ONCE(__zq_menu_open, 0);      /*        */
             return false;
         }
 

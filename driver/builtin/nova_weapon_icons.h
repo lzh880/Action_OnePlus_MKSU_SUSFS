@@ -2,7 +2,7 @@
 /*
  * nova_weapon_icons.h - 敌人手持武器图片/超体职业 (纯内核 1-bit 位图字库).
  *
- * 无外部图片文件、无文件系统依赖: 每个图标 16x9 像素, 每行 2 字节 MSB-first;
+ * 无外部图片文件,无文件系统依赖: 每个图标 16x9 像素, 每行 2 字节 MSB-first;
  * 由 nova_draw.c 用 __zq_put_pixel 直接画进 DRM framebuffer.
  * 图标 id 由 nova_aim.c 从只读 FString 武器名/职业名映射 (未校准时 0=不画).
  */

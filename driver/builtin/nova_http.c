@@ -3,17 +3,17 @@
  *
  * 房主手机(open IPv6)内核直接开一个 IPv6 HTTP 服务, 生成形如
  *   http://[2409:xxxx:...]:8080/
- * 的链接, 显示在 DRM 悬浮窗上。朋友用浏览器打开这个链接, 直接连到房主手机,
- * 复用同源自建的网页轮询 /data 拿雷达数据。全程:
+ * 的链接, 显示在 DRM 悬浮窗上.朋友用浏览器打开这个链接, 直接连到房主手机,
+ * 复用同源自建的网页轮询 /data 拿雷达数据.全程:
  *   - 零用户进程 / 零 APK / 零 broker / 零公网服务器 / 国内直连
  *
  * 数据来源: nova_aim.__na_get_world_snap() 的本端 self + 敌人相对坐标,
- *           /data 吐 JSON, 网页画雷达。
+ *           /data 吐 JSON, 网页画雷达.
  *
  * 暴露面: 一个 IPv6 监听 socket(/proc/net/tcp6 可见) + 固定端口 8080,
- *         无设备节点, 无日志, 符号全 static + __nh_* 代号。
+ *         无设备节点, 无日志, 符号全 static + __nh_* 代号.
  *
- * kallsyms 代号化: __nh_* (net http), 无 nova/cheat 语义。
+ * kallsyms 代号化: __nh_* (net http), 无 nova/cheat 语义.
  */
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -198,9 +198,9 @@ static void __nh_serve(struct socket *cl)
 
 /* ---------------- accept 线程 ---------------- */
 /* 非阻塞 accept: 用 kernel_accept(SOCK_NONBLOCK) 让没有连接时立即返回 -EAGAIN,
- * 避免 kthread 卡死无法响应 kthread_stop。
+ * 避免 kthread 卡死无法响应 kthread_stop.
  * 6.12 内核 proto_ops->accept 已改为 (sk, newsock, struct proto_accept_arg *),
- * 直接调 kernel_accept 比手写 arg 更稳 (它内部填 .flags/.kern=true 并创建 newsock)。 */
+ * 直接调 kernel_accept 比手写 arg 更稳 (它内部填 .flags/.kern=true 并创建 newsock). */
 static int __nh_accept_one(struct socket **out)
 {
     int ret;

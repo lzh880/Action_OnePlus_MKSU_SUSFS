@@ -13,7 +13,7 @@
  *        ,      :     /   hook /   maps    /   GOT /      .
  *
  *        =    fake      (  hook,   kprobe,   ftrace):
- *     /sys/class/sensors/*/fake_* or /dev/iio:deviceN style nodes. Zero detection surface,
+ *     /sys/class/sensors/ and /dev/iio:deviceN style nodes. Zero detection surface,
  *   but must confirm node exists on device and is consumed by sensorservice.
  *   * Rejected landing spots (2026-12-22, never implement):
  *     - kprobe/kretprobe hook sensor driver: visible in /sys/kernel/debug/kprobes/list,
@@ -41,7 +41,7 @@
 #include <linux/err.h>
 
 /* ----    fake        (    ,   =    no-op) ----
- *     : adb shell su -c 'ls -l /sys/class/sensors/ /dev/*sensor* /dev/iio*'
+ *     : adb shell su -c 'ls -l /sys/class/sensors/ /dev/iio devices'
  *        sensorservice       ,         .        
  * no-op,                 "      "  . */
 #ifndef __NIG_FAKE_NODE

@@ -4,7 +4,7 @@
  * 由 _gen_nova_loot_catalog.py 从 VV 启动器 assets/loot_catalog.json 生成.
  * 118 项 VV 原表 + 8 项新增特殊物资 (空投/淘汰盒子/金叉/信号枪/召唤信号枪/自定义).
  * 配件+弹匣 39 项与子弹 7 项支持逐项位图独立勾选.
- * 无动态分配、无字符串池、无用户态依赖, 只读 .rodata.
+ * 无动态分配,无字符串池,无用户态依赖, 只读 .rodata.
  */
 #ifndef NOVA_LOOT_CATALOG_H
 #define NOVA_LOOT_CATALOG_H

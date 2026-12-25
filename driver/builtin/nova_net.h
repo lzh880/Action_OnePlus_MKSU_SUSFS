@@ -2,19 +2,19 @@
  * nova_net.h - 异地共享雷达网络协议 (kernel/userspace shared)
  *
  * 零服务器方案: 借用免费公共 MQTT broker (如 broker.emqx.io:1883 /
- * broker.hivemq.com:1883 / test.mosquitto.org:1883) 作为公共中转节点。
+ * broker.hivemq.com:1883 / test.mosquitto.org:1883) 作为公共中转节点.
  *
  * 房主-观众模式 (v2):
  *   房主(刷机手机)内核自动生成 6 位房间号 + 8 位密码, 显示在 DRM 悬浮窗上;
  *   payload 用密码做 RC4 流加密 (magic 也加密) -> 密码错解出乱码 -> 观众端丢弃;
  *   观众(朋友)纯浏览器打开静态网页, 输房间号+密码, mqtt.js 走 broker 的
- *   WebSocket 端口订阅 -> RC4 解密 -> 画雷达。房主侧零 APK / 零用户进程。
+ *   WebSocket 端口订阅 -> RC4 解密 -> 画雷达.房主侧零 APK / 零用户进程.
  *
- * 传输: MQTT payload 直接搬定长二进制 struct (无 JSON, 内核解析成本为零)。
- * 坐标: s32 世界坐标(UE 厘米), 相对量 dx/dy, 全程整数 (arm64 GKI 软浮点约束)。
+ * 传输: MQTT payload 直接搬定长二进制 struct (无 JSON, 内核解析成本为零).
+ * 坐标: s32 世界坐标(UE 厘米), 相对量 dx/dy, 全程整数 (arm64 GKI 软浮点约束).
  *
- * SINGLE source of truth: APK/工具若需要读 peer, 逐字复制本文件。
- * ioctl 号用标准 _IOW/_IOR 宏 (ASM-generic), 内核/用户态天然一致。
+ * SINGLE source of truth: APK/工具若需要读 peer, 逐字复制本文件.
+ * ioctl 号用标准 _IOW/_IOR 宏 (ASM-generic), 内核/用户态天然一致.
  *
  * ARM64 encoding: dir[31:30] | size[29:16] | type[15:8] | nr[7:0]
  * Device node: /dev/knet0 (代号化, misc char device, mode 0666)

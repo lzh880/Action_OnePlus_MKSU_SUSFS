@@ -341,9 +341,9 @@ static struct work_struct __na_work;
 
 /* memory-read configuration */
 static int      __na_pid;
-/* 编译期 offset 表（纯内核：无 APK 下发 SET_OFFSET）。
- * 全部为占位值，真机按 libUE4.so 版本校准后改这里重编译。
- * module_base 由 __na_auto_base() 内核自动发现覆盖。 */
+/* 编译期 offset 表(纯内核:无 APK 下发 SET_OFFSET).
+ * 全部为占位值,真机按 libUE4.so 版本校准后改这里重编译.
+ * module_base 由 __na_auto_base() 内核自动发现覆盖. */
 #ifndef __NA_DFLT_SCREEN_W
 /* 真机实测 2026-12-23 (一加 Ace6T / PLR110 / wm size): 1272x2800 竖屏 */
 #define __NA_DFLT_SCREEN_W 1272
@@ -369,7 +369,7 @@ static u32      __na_ray_vis;
 
 /* ---- 巡查预警 (cfg86): 只读统计本地异常内存观测节奏, 不读反作弊进程 ----
  * 反作弊巡查/异常视角常伴随对同一进程的高频 read/写或异常 watching; 这里
- * 仅基于已有 __na_scan_targets 帧计数与时序差值做启发式预警, 纯整数、零日志. */
+ * 仅基于已有 __na_scan_targets 帧计数与时序差值做启发式预警, 纯整数,零日志. */
 static u32      __na_patrol_ticks;
 static u32      __na_patrol_flags;   /* bit0=短时高频读, bit1=异常长间隔 */
 u32             __na_patrol_alert;   /* 供 nova_draw 只读显示 */
@@ -530,8 +530,8 @@ void __na_sfs(u32 w, u32 h)
         WRITE_ONCE(__na_fb_h, h);
     }
 }
-/* 代号化导出：角速度快照 + 开火状态，供 nova_inject 虚拟触摸执行端消费。
- * 全部 __na_* 代号，kallsyms 里无 nova/cheat 语义。 */
+/* 代号化导出:角速度快照 + 开火状态,供 nova_inject 虚拟触摸执行端消费.
+ * 全部 __na_* 代号,kallsyms 里无 nova/cheat 语义. */
 void __na_gr(s32 *x, s32 *y, s32 *z)
 {
     if (x) *x = READ_ONCE(__na_rate_x);
@@ -551,7 +551,7 @@ u32 __na_gf(void)
 /* 落点吸附半径 (fb 像素): 按下点附近 1400px 内可见敌人即接管, 覆盖全屏技能 */
 #define __NA_MOB_RADIUS_PX  1400
 /* 预判: 用 __na_gt() 同源快照里的敌人相对位移估计瞬时速度 (Q16 像素/秒),
- * 按技能飞行时间 lead_ms 外推落点, 全程纯整数只读、零浮点. */
+ * 按技能飞行时间 lead_ms 外推落点, 全程纯整数只读,零浮点. */
 #define __NA_MOB_LEAD_MS    220
 #define __NA_MOB_VEL_MAX    2400   /* Q16 px/s 上限钳制, 防 Actor 瞬移抖飞 */
 static s32      __na_moba_lx[NOVA_TARGET_MAX];  /* 上一帧位置 Q16 px */
@@ -744,7 +744,7 @@ int __na_moba_track(int *x, int *y)
 }
 /* 游戏是否处于已连接状态 (由 __na_tick 的生命周期检测维护):
  * 游戏运行中返回非0, 游戏退出后 __na_pid 被清零返回0.
- * 供 nova_draw 做 HUD 自动连接/退出联动. 代号化导出, 无 cheat 语义。 */
+ * 供 nova_draw 做 HUD 自动连接/退出联动. 代号化导出, 无 cheat 语义. */
 int __na_game_alive(void)
 {
     return READ_ONCE(__na_pid) > 0;
@@ -1086,7 +1086,7 @@ static int __na_rm(unsigned long addr, void *buf, int len)
 
     if (!__na_pid || !buf || len <= 0)
         return -EINVAL;
-    /* 打散背靠背内存读的突发(burst)时序特征：1/16 概率插 0..15us */
+    /* 打散背靠背内存读的突发(burst)时序特征:1/16 概率插 0..15us */
     if ((__na_rand() & 0xf) == 0)
         udelay(__na_rand() % 16);
     mutex_lock(&__na_lk);
@@ -2048,8 +2048,8 @@ static int __na_weapon_is_shotgun(const char *w)
         if (__na_cstr_has(a, k[i])) return 1;
     return 0;
 }
-/* 代号化只读枪类判定：供 nova_draw.c 闪镜触摸逻辑识别"手上拿的是喷子"。
- * 偏移未校准 (LocalWeaponNamePtr==0) 时返回 0，绝不误判。 */
+/* 代号化只读枪类判定:供 nova_draw.c 闪镜触摸逻辑识别"手上拿的是喷子".
+ * 偏移未校准 (LocalWeaponNamePtr==0) 时返回 0,绝不误判. */
 int __na_is_shotgun(void)
 {
     char lw[24];
@@ -2210,7 +2210,7 @@ static void __na_tick(void)
     const struct __na_curve *c;
     s32 ay = 0, ap = 0, ry = 0, rp = 0;
 
-    /* game lifecycle: 已绑定的游戏进程若退出，清 pid/base 让下一帧
+    /* game lifecycle: 已绑定的游戏进程若退出,清 pid/base 让下一帧
      * autodiscover 能重新发现新开的游戏 (关游戏自动退出/开游戏自动连接). */
     if (READ_ONCE(__na_pid)) {
         struct pid *p;
@@ -2340,8 +2340,8 @@ static void __na_tick(void)
     __na_emit(ay + ry, ap + rp);
 }
 
-/* 打破规整 16.67ms 节拍：base ±30% 随机，反作弊看不到固定周期。
- * 用 __na_rand()（jiffies 播种），无浮点，纯整数。 */
+/* 打破规整 16.67ms 节拍:base ±30% 随机,反作弊看不到固定周期.
+ * 用 __na_rand()(jiffies 播种),无浮点,纯整数. */
 static u32 __na_next_delay_ms(void)
 {
     u32 base = 1000 / __NA_HZ;      /* 16ms */

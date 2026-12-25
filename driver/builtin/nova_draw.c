@@ -223,7 +223,7 @@ extern void __ni_moba_select(int slot, int vx, int vy)
     __attribute__((weak));
 extern void __ni_moba_release(void)
     __attribute__((weak));
-/* 喷子开火自动闪镜：只读枪类判定来自 nova_aim.c，虚拟触摸执行端在 nova_inject.c */
+/* 喷子开火自动闪镜:只读枪类判定来自 nova_aim.c,虚拟触摸执行端在 nova_inject.c */
 extern int  __na_is_shotgun(void) __attribute__((weak));
 extern void __ni_qscope_tap(int x, int y, int hold_ms)
     __attribute__((weak));
@@ -820,7 +820,7 @@ static u32 __zq_max_scroll(u32 page)
 /* lowercase is folded to uppercase at draw time.                     */
 /* ------------------------------------------------------------------ */
 /* ------------------------------------------------------------------ */
-/* 王者荣耀专属（XF Launcher 5.0.101 公益版）纯内核只读状态与绘制参数。  */
+/* 王者荣耀专属(XF Launcher 5.0.101 公益版)纯内核只读状态与绘制参数.  */
 /* 全部由菜单 cfg 驱动, 无注入/无hook/无游戏内存写入.                   */
 /* __zq_hok_sample/__zq_hok_status 定义在 __zq_font/__zq_draw_text/
  * __zq_num 之后, 此处先给原型.                                        */
@@ -1625,7 +1625,7 @@ static void __zq_cstr(struct iosys_map *map, const struct drm_framebuffer *fb,
 /* ------------------------------------------------------------------ */
 /* shared radar (异地共享雷达) -- cfg id=5.                           */
 /* 圆盘画在屏幕左下角: 中心=本地玩家(箭头), 每个 peer 的敌人在盘上按    */
-/* 相对坐标打点; 红=可见 绿=遮挡(与骨骼一致). 队友用不同亮度区分。     */
+/* 相对坐标打点; 红=可见 绿=遮挡(与骨骼一致). 队友用不同亮度区分.     */
 /* 坐标: peer.enemy.dx/dy 是「敌人 - 该peer自己」的世界厘米;            */
 /* 接收端本地玩家 self 从 __na_get_world_snap() 取; 若本端也有 peer 快照  */
 /* 则 peer.self - local_self 把队友整体平移到本端坐标系.               */
@@ -1743,7 +1743,7 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
                 }
             }
             /* STAT (18): 对方状态只读摘要 — 可见/遮挡敌人数 + 最近敌人 HP,
-             * 全部来自 __na_gt() 只读快照, 无技能CD偏移时不伪造 CD 数字。 */
+             * 全部来自 __na_gt() 只读快照, 无技能CD偏移时不伪造 CD 数字. */
             if (__zq_cfg_get(18)) {
                 int nt = 0, ti, nv = 0, nc = 0, hp = 0;
                 struct nova_target *tg = __na_gt ? __na_gt(&nt) : NULL;
@@ -1771,8 +1771,8 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
         }
     }
 
-    /* IPv6 直连链接: 画在雷达上方, 玩家肉眼读出手动发给朋友。
-     * 朋友用浏览器打开 http://[IPv6]:8080/ 直接连到本手机, 零中转/零进程。 */
+    /* IPv6 直连链接: 画在雷达上方, 玩家肉眼读出手动发给朋友.
+     * 朋友用浏览器打开 http://[IPv6]:8080/ 直接连到本手机, 零中转/零进程. */
     {
         char url[96];
         int ulen = 0;
@@ -2149,7 +2149,7 @@ static bool __zq_touch_group_sub(int x, int y, int dy)
     w = __zq_group_widget(sub, idx);
     if (!w) return false;
     if (w->kind == __ZQ_W_SLIDER) {
-        /* 格子左半减、右半加; 若支持横向拖动以后可接入 */
+        /* 格子左半减,右半加; 若支持横向拖动以后可接入 */
         int half = (int)((u32)(x - __ZQ_GRID_X) % (__ZQ_CELL_W + __ZQ_CELL_GAP));
         __zq_slider_step(w->cfg_id, half >= __ZQ_CELL_W / 2 ? 1 : -1);
         return true;
@@ -2655,7 +2655,7 @@ after_menu:
 
     /* 喷子闪镜两个自定义触摸区可视化 (QSV=98 默认开, QSB/QFB 抓取时实时跟随):
      * 青色 = 开镜键区 (QSX/QSY), 橙红色 = 开火键区 (QFX/QFY);
-     * 十字准星 + 方框 + 坐标数字, 只画在 fb 上, 不吞触摸。 */
+     * 十字准星 + 方框 + 坐标数字, 只画在 fb 上, 不吞触摸. */
     if (__zq_cfg_get(98) || __zq_cfg_get(91) || __zq_cfg_get(95)) {
         s32 qx = __zq_cfg_get(92), qy = __zq_cfg_get(93);
         s32 fx = __zq_cfg_get(96), fy = __zq_cfg_get(97);
@@ -2891,9 +2891,9 @@ static void __zq_work_fn(struct work_struct *w)
 
     (void)w;
     __zq_hok_sample();
-    /* game lifecycle：游戏进程是唯一功能总开关（爸爸定）。
-     * 开游戏→自动连接(__zq_rearm)；关游戏→自动退出(__zq_do_exit)。
-     * 上/下键只控制菜单显隐，不碰功能开关。 */
+    /* game lifecycle:游戏进程是唯一功能总开关(爸爸定).
+     * 开游戏→自动连接(__zq_rearm);关游戏→自动退出(__zq_do_exit).
+     * 上/下键只控制菜单显隐,不碰功能开关. */
     alive = __na_game_alive ? __na_game_alive() : 0;
     if (alive) {
         if (test_bit(0, &__zq_exited) || !READ_ONCE(__zq_en))
@@ -2924,7 +2924,7 @@ static struct hrtimer __zq_poll_timer;
 
 static enum hrtimer_restart __zq_poll_fn(struct hrtimer *t)
 {
-    /* 无条件调度：即使游戏未开(en=0)也要低功耗探测游戏何时启动 */
+    /* 无条件调度:即使游戏未开(en=0)也要低功耗探测游戏何时启动 */
     if (!test_and_set_bit(0, &__zq_busy))
         schedule_work(&__zq_work);
     hrtimer_forward_now(t, ms_to_ktime(__zq_next_delay_ms()));
@@ -2943,8 +2943,8 @@ static void __zq_do_exit(void)
     WRITE_ONCE(__zq_menu_open, 0);
 }
 
-/* 游戏开→自动连接：清掉退出锁 + 打开 HUD。由 workqueue(进程上下文)调用；
- * 只用 clear_bit/WRITE_ONCE 原子原语。按键不再控制功能开关。 */
+/* 游戏开→自动连接:清掉退出锁 + 打开 HUD.由 workqueue(进程上下文)调用;
+ * 只用 clear_bit/WRITE_ONCE 原子原语.按键不再控制功能开关. */
 static void __zq_rearm(void)
 {
     clear_bit(0, &__zq_exited);
@@ -3205,7 +3205,7 @@ static void __zq_avtr_move(int raw_x, int raw_y)
 
 /* ---- 喷子开火自动闪镜 (两个可拖自定义触摸区: 开镜键 + 开火键) ----
  * 校准: QSB=91 拖到开镜键 → 定格到 QSX/QSY(92/93);
- *       QFB=95 拖到开火键 → 定格到 QFX/QFY(96/97). 自动保存。
+ *       QFB=95 拖到开火键 → 定格到 QFX/QFY(96/97). 自动保存.
  * 触发: 手持喷子 (__na_is_shotgun 只读判定) + QSC=90 开 + 两个坐标均已校准,
  *      真手指按下落在自定义开火区内 (48px 半径) → 虚拟触点短点开镜键 QSD ms
  *      → 闪镜效果. 手指离开开火区立即恢复腰射, 不猜开火区域/不扫描枪口火焰.
@@ -3343,7 +3343,7 @@ static bool __zq_on_touch_up(void)
         return false;
     if (!READ_ONCE(__zq_en) || READ_ONCE(__zq_gesture_locked))
         return false;
-    /* 菜单隐藏时整屏触摸直通游戏，绝不吞 (爸爸铁律)。 */
+    /* 菜单隐藏时整屏触摸直通游戏,绝不吞 (爸爸铁律). */
     if (!READ_ONCE(__zq_menu_open))
         return false;
 
@@ -3683,10 +3683,10 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
             }
         }
 
-        /* 音量键对（纯按键交互，无悬浮球，无手动退出）：
-         * 上键=呼出功能菜单，下键=隐藏功能菜单。功能开关由游戏进程
-         * 生命周期决定（开游戏自动连接/关游戏自动退出），按键只管菜单。
-         * 系统音量照常透传。 */
+        /* 音量键对(纯按键交互,无悬浮球,无手动退出):
+         * 上键=呼出功能菜单,下键=隐藏功能菜单.功能开关由游戏进程
+         * 生命周期决定(开游戏自动连接/关游戏自动退出),按键只管菜单.
+         * 系统音量照常透传. */
         if (code == KEY_VOLUMEUP) {
             if (value == 1 && READ_ONCE(__zq_vkey_en))
                 WRITE_ONCE(__zq_menu_open, 1);      /* 呼出功能菜单 */

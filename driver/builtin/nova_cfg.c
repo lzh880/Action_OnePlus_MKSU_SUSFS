@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * nova_cfg.c - 统一配置中心 (纯内核实现).
+ * nova_cfg.c -        (     ).
  *
- * 启动 late_initcall 自动读取 /data/local/tmp/nova_cfg.bin (CRC32 校验),
- * 每次菜单改动 __ncfg_mark_dirty() 排入 150ms 延迟工作队列写回磁盘 -> 自动保存;
- * nova_aim.c 自动发现游戏进程时配置已就绪, 并调用 __ncfg_auto_init() 同步
- * 自瞄/压枪/绘制开关 -> 开游戏自动读取配置 + 自动初始化.
+ *    late_initcall      /data/local/tmp/nova_cfg.bin (CRC32   ),
+ *        __ncfg_mark_dirty()    150ms            ->     ;
+ * nova_aim.c               ,     __ncfg_auto_init()   
+ *   /  /     ->           +      .
  *
- * 文件仅存放本模块自己的整数配置, 绝不读写游戏进程内存.
- * 零日志 (无 pr_*),无 MODULE_*,仅 late_initcall.
+ *                ,           .
+ *     (  pr_*),  MODULE_*,  late_initcall.
  */
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -25,15 +25,15 @@
 #include "nova_loot.h"
 #include "nova_loot_catalog.h"
 
-/* 10 色板: 可见红 / 掩体绿 / 背敌黄 / 青 / 粉 / 橙 / 蓝 / 白 / 紫 / 亮绿 */
+/* 10   :     /     /     /   /   /   /   /   /   /    */
 const u32 __ncfg_palette[NOVA_PALETTE_N] = {
     0xffff2020u, 0xff00e000u, 0xffffe000u, 0xff00e5ffu, 0xffff40c0u,
     0xffff9020u, 0xff4080ffu, 0xffffffffu, 0xffc040ffu, 0xff80ff40u,
 };
 
-/* att_mask/ammo_mask 是持久化的 u32 位图, 必须用 32 位位运算访问;
- * 内核 test_bit/set_bit/change_bit 在 arm64 按 unsigned long* 解引用,
- * 既触发 -Wincompatible-pointer-types 也会越界访问 8 字节. */
+/* att_mask/ammo_mask       u32   ,     32       ;
+ *    test_bit/set_bit/change_bit   arm64   unsigned long*    ,
+ *     -Wincompatible-pointer-types        8   . */
 #define __NC_BIT_T(arr, n)  (((arr)[(n) >> 5] >> ((n) & 31)) & 1u)
 #define __NC_BIT_F(arr, n)  ((arr)[(n) >> 5] ^= (1u << ((n) & 31)))
 #define __NC_BIT_S(arr, n)  ((arr)[(n) >> 5] |= (1u << ((n) & 31)))
@@ -42,7 +42,7 @@ static struct nova_cfg_store __ncfg_s;
 static struct delayed_work __ncfg_dw;
 static u32 __ncfg_dirty;
 
-/* ---- CRC32 (bitwise, 无查表 .rodata 依赖) ---- */
+/* ---- CRC32 (bitwise,     .rodata   ) ---- */
 static u32 __ncfg_crc(const void *p, u32 len)
 {
     const u8 *b = (const u8 *)p;
@@ -70,26 +70,26 @@ static void __ncfg_defaults_locked(void)
     __ncfg_s.cfg[__NC_SHSRC] = 0;
     __ncfg_s.cfg[__NC_ASAVE] = 1;
     __ncfg_s.cfg[__NC_AINIT] = 1;
-    __ncfg_s.cfg[__NC_VCOL] = 0;   /* 红 */
-    __ncfg_s.cfg[__NC_CCOL] = 1;   /* 绿 */
-    __ncfg_s.cfg[__NC_BCOL] = 2;   /* 黄 */
-    __ncfg_s.cfg[__NC_LCOL] = 2;   /* 黄 */
+    __ncfg_s.cfg[__NC_VCOL] = 0;   /*   */
+    __ncfg_s.cfg[__NC_CCOL] = 1;   /*   */
+    __ncfg_s.cfg[__NC_BCOL] = 2;   /*   */
+    __ncfg_s.cfg[__NC_LCOL] = 2;   /*   */
     __ncfg_s.cfg[__NC_BKSZ] = 2;
     __ncfg_s.cfg[__NC_BKDS] = 150;
     __ncfg_s.cfg[__NC_TXTZ] = 1;
     __ncfg_s.cfg[__NC_LSTD] = 150;
-    __ncfg_s.cfg[__NC_QSD] = 45;    /* 喷子闪镜默认按住 45ms */
-    __ncfg_s.cfg[__NC_QSX] = 0;     /* 0 = 尚未校准开镜键坐标 */
+    __ncfg_s.cfg[__NC_QSD] = 45;    /*          45ms */
+    __ncfg_s.cfg[__NC_QSX] = 0;     /* 0 =           */
     __ncfg_s.cfg[__NC_QSY] = 0;
-    __ncfg_s.cfg[__NC_QFX] = 0;     /* 0 = 尚未校准开火键坐标 */
+    __ncfg_s.cfg[__NC_QFX] = 0;     /* 0 =           */
     __ncfg_s.cfg[__NC_QFY] = 0;
-    __ncfg_s.cfg[__NC_QSV] = 1;     /* 触摸区域可视化默认开 */
-    /* 灵动岛 + 投掷物预测默认值 (v2) */
-    __ncfg_s.cfg[__NC_ISLAND] = 1;  /* 灵动岛默认开 */
-    __ncfg_s.cfg[__NC_ISCOL]  = 3;  /* 青色胶囊 */
-    __ncfg_s.cfg[__NC_THROW]  = 1;  /* 手雷预测默认开 */
+    __ncfg_s.cfg[__NC_QSV] = 1;     /*            */
+    /*     +          (v2) */
+    __ncfg_s.cfg[__NC_ISLAND] = 1;  /*        */
+    __ncfg_s.cfg[__NC_ISCOL]  = 3;  /*      */
+    __ncfg_s.cfg[__NC_THROW]  = 1;  /*         */
     __ncfg_s.cfg[__NC_GRNR]   = 700;   /* 7.0m Q16 */
-    __ncfg_s.cfg[__NC_THRN]   = 24;    /* 24 采样点 */
+    __ncfg_s.cfg[__NC_THRN]   = 24;    /* 24     */
     __ncfg_s.cfg[__NC_SMOKE]  = 1;
     __ncfg_s.cfg[__NC_SMR]    = 1500;  /* 15.0m Q16 */
     __ncfg_s.cfg[__NC_SMT]    = 20;    /* 20s */
@@ -100,44 +100,44 @@ static void __ncfg_defaults_locked(void)
     __ncfg_s.cfg[__NC_ALUR]   = 800;   /* 8.0m Q16 */
     __ncfg_s.cfg[__NC_ALUT]   = 15;    /* 15s */
     __ncfg_s.cfg[__NC_THD]    = 120;   /* 120m */
-    __ncfg_s.cfg[__NC_THRCOL] = 0;    /* 手雷/轨迹: 红 */
-    __ncfg_s.cfg[__NC_SMKCOL] = 7;    /* 烟雾: 白 */
-    __ncfg_s.cfg[__NC_FIRCOL] = 5;    /* 燃烧瓶: 橙 */
-    __ncfg_s.cfg[__NC_ALUCOL] = 4;    /* 铝热弹: 粉 */
-    __ncfg_s.cfg[__NC_THSRC]  = 0;    /* 默认真实只读快照 */
+    __ncfg_s.cfg[__NC_THRCOL] = 0;    /*   /  :   */
+    __ncfg_s.cfg[__NC_SMKCOL] = 7;    /*   :   */
+    __ncfg_s.cfg[__NC_FIRCOL] = 5;    /*    :   */
+    __ncfg_s.cfg[__NC_ALUCOL] = 4;    /*    :   */
+    __ncfg_s.cfg[__NC_THSRC]  = 0;    /*          */
     __ncfg_s.cfg[__NC_THANG]  = 2000; /* 20.0 m/s Q16 */
     __ncfg_s.cfg[__NC_THP]    = 3000; /* 30.0 deg Q16 */
     __ncfg_s.cfg[__NC_THS]    = 200;  /* 2.0 s Q16 */
-    /* v3 默认: 陀螺仪辅助/自适应/自动识别枪械/软锁/倒地不锁/预览/载具/安全区 */
-    __ncfg_s.cfg[__NC_GYRO]      = 0;  /* 陀螺仪辅助微调默认关 (须真机校准) */
-    __ncfg_s.cfg[__NC_GYRO_GAIN] = 40; /* 辅助强度 0..100 */
-    __ncfg_s.cfg[__NC_GYRO_ADAPT]= 1;  /* 自适应增益默认开 */
-    __ncfg_s.cfg[__NC_AWEAPON]   = 1;  /* 自动识别枪械+配件选稳压枪曲线 */
-    __ncfg_s.cfg[__NC_SOFTLK]    = 0;  /* 0 = 软锁 */
-    __ncfg_s.cfg[__NC_NODN]      = 1;  /* 倒地不锁默认开 */
-    __ncfg_s.cfg[__NC_BPREV]     = 1;  /* 盒子/空投物资远程预览默认开 */
-    __ncfg_s.cfg[__NC_AOPEN]     = 1;  /* 空投打开状态默认开 */
-    __ncfg_s.cfg[__NC_GCROSS]    = 1;  /* 超体金叉状态默认开 */
-    __ncfg_s.cfg[__NC_VEH]       = 1;  /* 载具绘制默认开 */
-    __ncfg_s.cfg[__NC_ZONE]      = 1;  /* 安全区预测默认开 */
-    __ncfg_s.cfg[__NC_VISR]      = 1;  /* 出掩体红增强+顶部射线默认开 */
-    /* v4 默认: 珍贵物资竖列表 (位置/尺寸 0 = 用屏幕自适应默认) */
-    __ncfg_s.cfg[__NC_RLIST]     = 1;  /* 竖列表默认开 */
-    __ncfg_s.cfg[__NC_RLIST_FX]  = 0;  /* 默认未固定, 可拖动/缩放 */
+    /* v3   :      /   /      /  /    /  /  /    */
+    __ncfg_s.cfg[__NC_GYRO]      = 0;  /*            (     ) */
+    __ncfg_s.cfg[__NC_GYRO_GAIN] = 40; /*      0..100 */
+    __ncfg_s.cfg[__NC_GYRO_ADAPT]= 1;  /*          */
+    __ncfg_s.cfg[__NC_AWEAPON]   = 1;  /*       +         */
+    __ncfg_s.cfg[__NC_SOFTLK]    = 0;  /* 0 =    */
+    __ncfg_s.cfg[__NC_NODN]      = 1;  /*         */
+    __ncfg_s.cfg[__NC_BPREV]     = 1;  /*   /            */
+    __ncfg_s.cfg[__NC_AOPEN]     = 1;  /*           */
+    __ncfg_s.cfg[__NC_GCROSS]    = 1;  /*           */
+    __ncfg_s.cfg[__NC_VEH]       = 1;  /*         */
+    __ncfg_s.cfg[__NC_ZONE]      = 1;  /*          */
+    __ncfg_s.cfg[__NC_VISR]      = 1;  /*       +        */
+    /* v4   :         (  /   0 =         ) */
+    __ncfg_s.cfg[__NC_RLIST]     = 1;  /*        */
+    __ncfg_s.cfg[__NC_RLIST_FX]  = 0;  /*      ,    /   */
     __ncfg_s.cfg[__NC_RLIST_X]   = 0;
     __ncfg_s.cfg[__NC_RLIST_Y]   = 0;
     __ncfg_s.cfg[__NC_RLIST_W]   = 0;
     __ncfg_s.cfg[__NC_RLIST_H]   = 0;
-    __ncfg_s.cfg[__NC_RLIST_BG]  = 45; /* 背景深度 45% */
-    __ncfg_s.cfg[__NC_RLIST_MK]  = 1;  /* 屏幕标注名称+距离默认开 */
-    __ncfg_s.cfg[__NC_RLIST_DIST]= 0;  /* 距离上限 0=不限 */
-    __ncfg_s.cfg[__NC_RLIST_DBG] = 0;  /* 距离调试默认关 */
-    /* v5 默认: 敌人掐投掷物预警 */
-    __ncfg_s.cfg[__NC_PINWARN]   = 1;  /* 预警总开关默认开 */
-    __ncfg_s.cfg[__NC_PINTXT]    = 1;  /* 动作+种类文字+倒计时默认开 */
-    __ncfg_s.cfg[__NC_PINDIST]   = 80; /* 预警距离 80 米 (0=不限) */
-    __ncfg_s.cfg[__NC_PINC]      = 0;  /* 默认红 */
-    __ncfg_s.cfg[__NC_PINCDBG]   = 0;  /* 调试默认关 */
+    __ncfg_s.cfg[__NC_RLIST_BG]  = 45; /*      45% */
+    __ncfg_s.cfg[__NC_RLIST_MK]  = 1;  /*       +      */
+    __ncfg_s.cfg[__NC_RLIST_DIST]= 0;  /*      0=   */
+    __ncfg_s.cfg[__NC_RLIST_DBG] = 0;  /*         */
+    /* v5   :          */
+    __ncfg_s.cfg[__NC_PINWARN]   = 1;  /*          */
+    __ncfg_s.cfg[__NC_PINTXT]    = 1;  /*   +    +       */
+    __ncfg_s.cfg[__NC_PINDIST]   = 80; /*      80   (0=  ) */
+    __ncfg_s.cfg[__NC_PINC]      = 0;  /*     */
+    __ncfg_s.cfg[__NC_PINCDBG]   = 0;  /*       */
     __ncfg_s.cfg[__NC_HSML] = 50;
     __ncfg_s.cfg[__NC_HSPD] = 50;
     __ncfg_s.cfg[__NC_HRNG] = 50;
@@ -189,9 +189,9 @@ int __ncfg_load(void)
     crc = __ncfg_crc(&tmp, offsetof(struct nova_cfg_store, crc32));
     if (crc != tmp.crc32)
         return -4;
-    /* CRC 通过才整体替换 (原子赋值不保证, 启动时单线程安全) */
+    /* CRC         (       ,         ) */
     __ncfg_s = tmp;
-    /* 颜色缓存与色板索引同步 */
+    /*             */
     {
         s32 vi = __ncfg_s.cfg[__NC_VCOL];
         s32 ci = __ncfg_s.cfg[__NC_CCOL];
@@ -278,8 +278,8 @@ struct nova_aim_profile *__ncfg_aim_prof(int scope)
     return &__ncfg_s.aim[scope ? 1 : 0];
 }
 
-/* 开游戏自动初始化: 由 nova_aim.c 在绑定游戏进程后调用一次(幂等).
- * 把持久化的 AIM/REC/SHARE 开关同步到各执行端; 用户菜单改动仍实时生效. */
+/*         :   nova_aim.c             (  ).
+ *       AIM/REC/SHARE          ;            . */
 extern void __na_set_aim_en(u32 v);
 extern void __na_set_recoil_en(u32 v);
 extern void __nh_set_enabled(u32 v) __attribute__((weak));
@@ -297,7 +297,7 @@ void __ncfg_auto_init(void)
         __nh_set_enabled(__ncfg_s.cfg[__NC_SHARE2] ? 1u : 0u);
 }
 
-/* ---- 配件/子弹位图 (索引 = nova_loot_catalog.h 表内位置) ---- */
+/* ----   /     (   = nova_loot_catalog.h     ) ---- */
 static int __ncfg_cat_pos(u32 item_id, int *is_ammo)
 {
     int i, pos = 0;
@@ -371,7 +371,7 @@ void __ncfg_ammo_select_all(void)
     __ncfg_mark_dirty();
 }
 
-/* ---- 自定义类名锁 / 自定义物资: ASCII 大小写不敏感子串匹配 ---- */
+/* ----        /      : ASCII            ---- */
 static int __ncfg_str_ieq(const char *a, const char *b, int n)
 {
     int i;
@@ -402,7 +402,7 @@ static int __ncfg_add(char arr[NOVA_CUSTOM_N][NOVA_CUSTOM_LEN], u32 *pn,
     len = strnlen(s, NOVA_CUSTOM_LEN);
     if (!len || len >= NOVA_CUSTOM_LEN) return 0;
     for (i = 0; i < (int)n; i++)
-        if (__ncfg_str_ieq(arr[i], s, NOVA_CUSTOM_LEN)) return 1; /* 已存在 */
+        if (__ncfg_str_ieq(arr[i], s, NOVA_CUSTOM_LEN)) return 1; /*     */
     if (n >= NOVA_CUSTOM_N) return 0;
     memset(arr[n], 0, NOVA_CUSTOM_LEN);
     memcpy(arr[n], s, len);

@@ -1,19 +1,19 @@
 /*
- * nova_http.c - IPv6 直连观众端 (built-in, zero userspace process)
+ * nova_http.c - IPv6       (built-in, zero userspace process)
  *
- * 房主手机(open IPv6)内核直接开一个 IPv6 HTTP 服务, 生成形如
+ *     (open IPv6)        IPv6 HTTP   ,     
  *   http://[2409:xxxx:...]:8080/
- * 的链接, 显示在 DRM 悬浮窗上.朋友用浏览器打开这个链接, 直接连到房主手机,
- * 复用同源自建的网页轮询 /data 拿雷达数据.全程:
- *   - 零用户进程 / 零 APK / 零 broker / 零公网服务器 / 国内直连
+ *    ,     DRM     .            ,         ,
+ *             /data      .  :
+ *   -       /   APK /   broker /        /     
  *
- * 数据来源: nova_aim.__na_get_world_snap() 的本端 self + 敌人相对坐标,
- *           /data 吐 JSON, 网页画雷达.
+ *     : nova_aim.__na_get_world_snap()     self +       ,
+ *           /data   JSON,      .
  *
- * 暴露面: 一个 IPv6 监听 socket(/proc/net/tcp6 可见) + 固定端口 8080,
- *         无设备节点, 无日志, 符号全 static + __nh_* 代号.
+ *    :    IPv6    socket(/proc/net/tcp6   ) +      8080,
+ *              ,    ,     static + __nh_*   .
  *
- * kallsyms 代号化: __nh_* (net http), 无 nova/cheat 语义.
+ * kallsyms    : __nh_* (net http),   nova/cheat   .
  */
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -42,17 +42,17 @@
 #define __NH_PORT   8080
 #define __NH_BACKLOG 8
 
-/* 本端世界快照 (nova_target.h 定义), weak: aim 未编入时不崩 */
+/*        (nova_target.h   ), weak: aim        */
 extern struct nova_world_snap *__na_get_world_snap(void)
     __attribute__((weak));
 #define __NH_COLOR_COVER 0xFF00FF00u
 
 static struct socket      *__nh_srv = NULL;
 static struct task_struct *__nh_thr = NULL;
-static struct in6_addr     __nh_addr;      /* 找到的公网 IPv6 */
+static struct in6_addr     __nh_addr;      /*       IPv6 */
 static atomic_t            __nh_on = ATOMIC_INIT(0);
 
-/* ---------------- 找公网 IPv6 (非 loopback / 非 link-local) ---------------- */
+/* ----------------     IPv6 (  loopback /   link-local) ---------------- */
 static int __nh_find_ipv6(struct in6_addr *out)
 {
     struct net_device *dev;
@@ -64,7 +64,7 @@ static int __nh_find_ipv6(struct in6_addr *out)
     for_each_netdev_rcu(&init_net, dev) {
         if (dev->flags & IFF_LOOPBACK) continue;
         if (!(dev->flags & IFF_UP)) continue;
-        idev = in6_dev_get(dev);          /* 持引用, 可在 RCU 内安全取 */
+        idev = in6_dev_get(dev);          /*    ,    RCU      */
         if (!idev) continue;
         read_lock_bh(&idev->lock);
         list_for_each_entry(ifa, &idev->addr_list, if_list) {
@@ -85,7 +85,7 @@ static int __nh_find_ipv6(struct in6_addr *out)
     return found ? 0 : -ENODEV;
 }
 
-/* ---------------- /data: 本端雷达 JSON ---------------- */
+/* ---------------- /data:      JSON ---------------- */
 static int __nh_json(char *buf, int cap)
 {
     struct nova_world_snap *ws;
@@ -106,7 +106,7 @@ static int __nh_json(char *buf, int cap)
     return p;
 }
 
-/* ---------------- 内嵌观众端网页 (轮询 /data 画雷达) ---------------- */
+/* ----------------         (   /data    ) ---------------- */
 static const char __NH_HTML[] =
 "<!doctype html><html><head><meta charset=utf-8>"
 "<meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -129,7 +129,7 @@ static const char __NH_HTML[] =
 "document.getElementById('s').textContent='等待房主…'})}setInterval(draw,150);draw()"
 "</script></body></html>";
 
-/* ---------------- 发 HTTP 响应 ---------------- */
+/* ----------------   HTTP    ---------------- */
 static void __nh_respond(struct socket *cl, const char *ctype, char *body, int blen)
 {
     char hdr[256];
@@ -150,7 +150,7 @@ static void __nh_respond(struct socket *cl, const char *ctype, char *body, int b
     kernel_sendmsg(cl, &msg, iov, 2, hlen + blen);
 }
 
-/* ---------------- 处理一个连接 ---------------- */
+/* ----------------        ---------------- */
 static void __nh_serve(struct socket *cl)
 {
     char *req, *body;
@@ -163,7 +163,7 @@ static void __nh_serve(struct socket *cl)
     if (!req) return;
     memset(req, 0, 4096);
 
-    /* 非阻塞收, 直到收到完整 HTTP 头或超时 */
+    /*     ,        HTTP      */
     while (time_before(jiffies, deadline) && total < 4000) {
         memset(&msg, 0, sizeof(msg));
         iov.iov_base = req + total;
@@ -196,11 +196,11 @@ static void __nh_serve(struct socket *cl)
     kfree(req);
 }
 
-/* ---------------- accept 线程 ---------------- */
-/* 非阻塞 accept: 用 kernel_accept(SOCK_NONBLOCK) 让没有连接时立即返回 -EAGAIN,
- * 避免 kthread 卡死无法响应 kthread_stop.
- * 6.12 内核 proto_ops->accept 已改为 (sk, newsock, struct proto_accept_arg *),
- * 直接调 kernel_accept 比手写 arg 更稳 (它内部填 .flags/.kern=true 并创建 newsock). */
+/* ---------------- accept    ---------------- */
+/*     accept:   kernel_accept(SOCK_NONBLOCK)            -EAGAIN,
+ *    kthread        kthread_stop.
+ * 6.12    proto_ops->accept     (sk, newsock, struct proto_accept_arg *),
+ *     kernel_accept     arg    (     .flags/.kern=true     newsock). */
 static int __nh_accept_one(struct socket **out)
 {
     int ret;
@@ -225,7 +225,7 @@ static int __nh_thread(void *arg)
     return 0;
 }
 
-/* ---------------- 生命周期 ---------------- */
+/* ----------------      ---------------- */
 static int __nh_start(void)
 {
     struct sockaddr_in6 addr;
@@ -233,7 +233,7 @@ static int __nh_start(void)
 
     if (__nh_srv) return 0;
     ret = __nh_find_ipv6(&__nh_addr);
-    if (ret) return ret;                 /* 还没有公网 IPv6, 稍后重试 */
+    if (ret) return ret;                 /*       IPv6,      */
 
     ret = sock_create_kern(&init_net, AF_INET6, SOCK_STREAM, IPPROTO_TCP, &__nh_srv);
     if (ret) return ret;
@@ -267,20 +267,20 @@ static void __nh_stop(void)
     atomic_set(&__nh_on, 0);
 }
 
-/* ---------------- 对外接口 (draw / ioctl 用) ---------------- */
+/* ----------------      (draw / ioctl  ) ---------------- */
 
-/* 生成完整链接: "http://[2409:...]:8080/", 供悬浮窗显示 */
+/*       : "http://[2409:...]:8080/",        */
 int __nh_get_url(char *buf, int cap)
 {
     if (ipv6_addr_any(&__nh_addr))
-        __nh_find_ipv6(&__nh_addr);      /* 懒解析: 开机晚一点 IPv6 才就绪 */
+        __nh_find_ipv6(&__nh_addr);      /*    :       IPv6     */
     if (ipv6_addr_any(&__nh_addr))
         return snprintf(buf, cap, "NO IPv6");
     return snprintf(buf, cap, "http://[%pI6c]:%d/", &__nh_addr, __NH_PORT);
 }
-/* built-in 跨 TU 用 extern weak 解析即可; 不 EXPORT, 避免符号进 kallsyms */
+/* built-in   TU   extern weak     ;   EXPORT,       kallsyms */
 
-/* RAD 联动: 开 -> 启 IPv6 HTTP 服务; 关 -> 停 */
+/* RAD   :   ->   IPv6 HTTP   ;   ->   */
 int __nh_set_enabled(int enable)
 {
     if (enable)
@@ -293,12 +293,12 @@ int __nh_status(void)
 {
     return atomic_read(&__nh_on);
 }
-/* __nh_status 当前无外部调用者, 保留为内部接口, 不 EXPORT */
+/* __nh_status         ,        ,   EXPORT */
 
 static int __init __nh_init(void)
 {
     memset(&__nh_addr, 0, sizeof(__nh_addr));
-    /* 不自动启动: 等 RAD 开关打开再启服务, 减少暴露窗口 */
+    /*      :   RAD         ,        */
     return 0;
 }
 

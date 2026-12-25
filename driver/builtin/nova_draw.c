@@ -266,6 +266,7 @@ static void __zq_num(struct iosys_map *map, const struct drm_framebuffer *fb,
 static void __zq_do_exit(void);
 static void __zq_rearm(void);
 static void __zq_rl_geom(struct iosys_map *map, const struct drm_framebuffer *fb);
+static int __zq_rl_x, __zq_rl_y, __zq_rl_w, __zq_rl_h;
 
 /* 配件/子弹逐项单选子页: 子页用独立状态位, 不占用 __zq_page tab 槽 */
 #define __ZQ_SUB_NONE  0     /* 主菜单 */
@@ -856,7 +857,7 @@ static void __zq_hok_sample(void)
         __zq_hok_last = now;
     }
     /* 温控: thermal_zone_get_temp 只读, 失败保留上次值 */
-    if (time_after((u32)jiffies, __zq_hok_last_temp + HZ)) {
+    if (time_after(jiffies, (unsigned long)__zq_hok_last_temp + HZ)) {
         __zq_hok_last_temp = (u32)jiffies;
         tz = thermal_zone_get_zone_by_name("soc");
         if (IS_ERR_OR_NULL(tz))
@@ -1549,12 +1550,6 @@ static void __zq_throw_paint(struct iosys_map *map,
     }
 }
 
-/* 王者荣耀专属（XF Launcher 5.0.101 公益版）纯内核只读状态与绘制参数。 */
-static void __zq_hok_radar_reset(void)
-{
-    __zq_hok_radar_r = __ZQ_RADAR_R;
-    __zq_hok_radar_range = __ZQ_RADAR_RANGE;
-}
 
 /* draw a decimal signed number (small) */
 static void __zq_num(struct iosys_map *map, const struct drm_framebuffer *fb,
@@ -1637,6 +1632,12 @@ static void __zq_cstr(struct iosys_map *map, const struct drm_framebuffer *fb,
 /* ------------------------------------------------------------------ */
 #define __ZQ_RADAR_R      110     /* 雷达半径 fb 像素 */
 #define __ZQ_RADAR_RANGE  12000   /* 雷达覆盖半径, 世界厘米 (120m) */
+
+static void __zq_hok_radar_reset(void)
+{
+    __zq_hok_radar_r = __ZQ_RADAR_R;
+    __zq_hok_radar_range = __ZQ_RADAR_RANGE;
+}
 #define __ZQ_RADAR_MARGIN 24
 
 static void __zq_radar_ring(struct iosys_map *map, const struct drm_framebuffer *fb,
@@ -2235,16 +2236,16 @@ static void __zq_back_arrows(struct iosys_map *map,
             u32 col;
             if (!t->offscreen) continue;
             if (t->dist_m > maxd) continue;
-            ux = (s32)__na_f2q(__na_ldf(&t->dir_x));
-            uy = (s32)__na_f2q(__na_ldf(&t->dir_y));
-            ax = cx + __na_mul(rad, ux);
-            ay = cy + __na_mul(rad, uy);
+            memcpy(&ux, &t->dir_x, sizeof(ux));
+            memcpy(&uy, &t->dir_y, sizeof(uy));
+            ax = cx + (s32)(((s64)rad * ux) >> 16);
+            ay = cy + (s32)(((s64)rad * uy) >> 16);
             px = ax >> 16; py = ay >> 16;
             col = __zq_pixel(__ncfg_get()->color_back, fourcc);
             __zq_circle(map, fb, px, py, 3, col);
             /* 箭头两翼: 从圆点向内后方张开, 指向外侧 (全无符号像素坐标) */
-            tx = -(__na_mul(ux, 8 << 16) >> 16);
-            ty = -(__na_mul(uy, 8 << 16) >> 16);
+            tx = -(ux * 8);
+            ty = -(uy * 8);
             __zq_line(map, fb, px, py,
                       (u32)((s32)px + tx - (s32)ty / 3),
                       (u32)((s32)py + ty + (s32)tx / 3), col, 1);
@@ -2266,7 +2267,7 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
     char text[128];
     u32 text_len, fg, bg, border, on, off, btn;
     u32 fourcc;
-    int ret, nplanes, i;
+    int ret, nplanes;
 
     if (!fb)
         return;
@@ -2847,7 +2848,7 @@ static unsigned long __zq_busy;
 
 /* Locate the msm DRM device through the public platform-bus API. No hook,
  * no private symbol: msm_probe() stores the drm_device as driver_data. */
-static int __zq_match_drm(struct device *dev, void *data)
+static int __zq_match_drm(struct device *dev, const void *data)
 {
     const char *n = dev->driver ? dev->driver->name : NULL;
     (void)data;
@@ -2973,8 +2974,6 @@ static unsigned long __zq_touch_active;   /* bit0 = a finger is down */
 #define __ZQ_RL_EDGE   48
 static int __zq_rl_drag;
 static int __zq_rl_ox, __zq_rl_oy;
-static int __zq_rl_x, __zq_rl_y;
-static int __zq_rl_w, __zq_rl_h;
 
 static void __zq_rl_geom(struct iosys_map *map, const struct drm_framebuffer *fb)
 {
@@ -3147,7 +3146,7 @@ static void __zq_avtr_build(int sx, int sy)
     if (!n)
         return;
     {
-        static const s16 cs[16][2] = {
+        static const s32 cs[16][2] = {
             { 0, -65536 }, { 25179, -60508 }, { 46281, -46281 },
             { 60508, -25179 }, { 65536, 0 }, { 60508, 25179 },
             { 46281, 46281 }, { 25179, 60508 }, { 0, 65536 },

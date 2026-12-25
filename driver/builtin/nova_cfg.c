@@ -8,7 +8,7 @@
  * 自瞄/压枪/绘制开关 -> 开游戏自动读取配置 + 自动初始化.
  *
  * 文件仅存放本模块自己的整数配置, 绝不读写游戏进程内存.
- * 零日志 (无 pr_*)、无 MODULE_*、仅 late_initcall.
+ * 零日志 (无 pr_*),无 MODULE_*,仅 late_initcall.
  */
 #include <linux/kernel.h>
 #include <linux/init.h>

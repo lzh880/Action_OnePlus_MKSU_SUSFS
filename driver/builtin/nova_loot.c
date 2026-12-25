@@ -14,7 +14,6 @@
 #include "nova_loot_catalog.h"
 #include "nova_cfg.h"
 
-extern s32 __zq_cfg_get(u32 id);
 
 int __na_lc_att_idx(u32 item_id)
 {
@@ -70,34 +69,34 @@ void __na_lc_ammo_clear_all(void)
 /*      :     ->       ->   /      ->        */
 int __na_lc_should_draw(u32 item_id, u32 category)
 {
-    if (!__zq_cfg_get(__NC_LOOT))
+    if (!__ncfg_get_val(__NC_LOOT))
         return 0;
     switch (category) {
     case NOVA_LC_AIRDROP:
-        return __zq_cfg_get(__NC_AIRD) ? 1 : 0;
+        return __ncfg_get_val(__NC_AIRD) ? 1 : 0;
     case NOVA_LC_BOX:
-        return __zq_cfg_get(__NC_BOXIT) ? 1 : 0;
+        return __ncfg_get_val(__NC_BOXIT) ? 1 : 0;
     case NOVA_LC_GOLD:
-        return __zq_cfg_get(__NC_GOLD) ? 1 : 0;
+        return __ncfg_get_val(__NC_GOLD) ? 1 : 0;
     case NOVA_LC_FLARE:
-        return __zq_cfg_get(__NC_FLAR) ? 1 : 0;
+        return __ncfg_get_val(__NC_FLAR) ? 1 : 0;
     case NOVA_LC_RECALL:
-        return __zq_cfg_get(__NC_SFLR) ? 1 : 0;
+        return __ncfg_get_val(__NC_SFLR) ? 1 : 0;
     case NOVA_LC_CUSTOM:
-        return __zq_cfg_get(__NC_CSTM) ? 1 : 0;
+        return __ncfg_get_val(__NC_CSTM) ? 1 : 0;
     case NOVA_LC_AIRWEAPON:
         /*      /   /    :         +       ,
          *       /        ,          . */
-        return (__zq_cfg_get(__NC_LOOT) && __zq_cfg_get(__NC_RLIST_MK)) ? 1 : 0;
+        return (__ncfg_get_val(__NC_LOOT) && __ncfg_get_val(__NC_RLIST_MK)) ? 1 : 0;
     case NOVA_LC_ATTACH:
     case NOVA_LC_MAG:
-        if (!__zq_cfg_get(__NC_ATT))
+        if (!__ncfg_get_val(__NC_ATT))
             return 0;
         if (__ncfg_att_mode())
             return __ncfg_att_selected(item_id);
         return 1;
     case NOVA_LC_AMMO:
-        if (!__zq_cfg_get(__NC_AMMO))
+        if (!__ncfg_get_val(__NC_AMMO))
             return 0;
         if (__ncfg_ammo_mode())
             return __ncfg_ammo_selected(item_id);

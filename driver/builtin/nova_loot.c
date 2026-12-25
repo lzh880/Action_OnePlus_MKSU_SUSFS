@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * nova_loot.c - 物资过滤薄代理 (状态统一归 nova_cfg.c 持久化).
+ * nova_loot.c -         (      nova_cfg.c    ).
  *
- * 保留原有 __na_lc_* API 供 nova_draw/nova_aim 调用; 所有位图/开关状态
- * 实际存放在 nova_cfg_store, 由 nova_cfg.c 自动保存 + 启动时自动读取.
- * 另增加空投/淘汰盒子/金叉/信号枪/召唤信号枪/自定义物资的类别过滤.
+ *      __na_lc_* API   nova_draw/nova_aim   ;     /    
+ *       nova_cfg_store,   nova_cfg.c      +        .
+ *      /    /  /   /     /          .
  */
 #include <linux/kernel.h>
 #include <linux/compiler.h>
@@ -67,7 +67,7 @@ void __na_lc_ammo_clear_all(void)
     __ncfg_mark_dirty();
 }
 
-/* 主过滤判据: 总开关 -> 新类别开关 -> 配件/子弹特殊池 -> 其余全部显示 */
+/*      :     ->       ->   /      ->        */
 int __na_lc_should_draw(u32 item_id, u32 category)
 {
     if (!__zq_cfg_get(__NC_LOOT))
@@ -86,8 +86,8 @@ int __na_lc_should_draw(u32 item_id, u32 category)
     case NOVA_LC_CUSTOM:
         return __zq_cfg_get(__NC_CSTM) ? 1 : 0;
     case NOVA_LC_AIRWEAPON:
-        /* 空投限定枪/特殊弹/珍贵物资: 跟物资绘制总开关+珍贵标注开关走,
-         * 不受普通枪械/子弹位图过滤影响, 始终把位置标注出来. */
+        /*      /   /    :         +       ,
+         *       /        ,          . */
         return (__zq_cfg_get(__NC_LOOT) && __zq_cfg_get(__NC_RLIST_MK)) ? 1 : 0;
     case NOVA_LC_ATTACH:
     case NOVA_LC_MAG:

@@ -1,13 +1,13 @@
 /*
  * nova_net.c - 异地共享雷达 · 内核精简 MQTT 客户端 (built-in, zero userspace)
  *
- * 零服务器方案: 借免费公共 MQTT broker (broker.emqx.io:1883 等) 作公共节点。
+ * 零服务器方案: 借免费公共 MQTT broker (broker.emqx.io:1883 等) 作公共节点.
  *
  * 房主-观众模式 (v2):
  *   房主手机内核自动生成 6 位房间号 + 8 位密码 (DRM 悬浮窗显示);
  *   发布前用密码对整包 struct nova_net_peer 做 RC4 对称加密 (含 magic),
  *   观众浏览器用同一密码解密 -> magic 不符(密码错)即丢弃;
- *   观众端零安装, 纯静态网页 + mqtt.js 走 broker 的 WebSocket 端口。
+ *   观众端零安装, 纯静态网页 + mqtt.js 走 broker 的 WebSocket 端口.
  *
  * 数据流:
  *   nova_aim.__na_get_world_snap() -> self + 敌人相对世界坐标
@@ -19,7 +19,7 @@
  *   - 零 hook, 零 ptrace, 零 usermodehelper, 零用户进程; 仅内核 socket
  *   - peers 快照双缓冲发布: kthread 写 back, 原子切 front; DRM 绘制侧无锁读
  *
- * kallsyms 代号化: 所有全局符号 __nk_* (net kernel), 无 nova/cheat 语义。
+ * kallsyms 代号化: 所有全局符号 __nk_* (net kernel), 无 nova/cheat 语义.
  */
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -43,12 +43,12 @@
 #include "nova_target.h"
 
 /* ------------------------------------------------------------------ */
-/* 默认 broker: broker.emqx.io 的 A 记录之一 (公共免费 MQTT, 免注册)。  *
- * 真机可用 SET_CFG ioctl 覆盖成任意 IP/端口/队伍码。                    */
+/* 默认 broker: broker.emqx.io 的 A 记录之一 (公共免费 MQTT, 免注册).  *
+ * 真机可用 SET_CFG ioctl 覆盖成任意 IP/端口/队伍码.                    */
 /* ------------------------------------------------------------------ */
 /* 默认 broker: EMQX 国内节点 broker-cn.emqx.io (2026-12-21 解析 103.97.176.73)
  * 国内直连无需 VPN; 与观众端网页 wss://broker-cn.emqx.io:8084 是同一 broker,
- * 只是端口不同(MQTT TCP 1883 vs WebSocket 8084), topic 互通。 */
+ * 只是端口不同(MQTT TCP 1883 vs WebSocket 8084), topic 互通. */
 #ifndef __NK_DFLT_IP0
 #define __NK_DFLT_IP0 103
 #define __NK_DFLT_IP1 97
@@ -130,7 +130,7 @@ static int __nk_send(u8 *buf, int len)
 }
 
 /* -------------------- RC4 对称加密 (整数实现, 无浮点) -------------------- */
-/* 原地异或: data ^= keystream。加解密同一函数。key = 密码 ASCII 字节。 */
+/* 原地异或: data ^= keystream.加解密同一函数.key = 密码 ASCII 字节. */
 static void __nk_rc4(u8 *data, int len, const u8 *key, int klen)
 {
     u8 s[256];
@@ -492,8 +492,8 @@ int __nk_get_room(struct nova_net_room *out)
 }
 
 /* 供 nova_draw.c 一行画出: "R:XXXXXX P:XXXXXXXX"
- * 网页地址前缀是编译期常量(部署时填), 房间号+密码运行时随机生成。
- * 朋友打开 <前缀>?r=房间&p=密码 即自动连上。 */
+ * 网页地址前缀是编译期常量(部署时填), 房间号+密码运行时随机生成.
+ * 朋友打开 <前缀>?r=房间&p=密码 即自动连上. */
 #ifndef __NK_VIEWER_URL
 #define __NK_VIEWER_URL "https://nova-viewer.pages.dev/"
 #endif
@@ -502,8 +502,8 @@ int __nk_get_room_text(char *buf, int cap)
     return snprintf(buf, cap, "R:%s P:%s", __nk.cfg.team, __nk.cfg.pass);
 }
 
-/* RAD 开关联动: 打开雷达 -> 自动生成房间并启动收发线程; 关闭 -> 停线程。
- * 由 nova_draw.c 的 RAD toggle 直接调用, 全程内核, 零 APK。 */
+/* RAD 开关联动: 打开雷达 -> 自动生成房间并启动收发线程; 关闭 -> 停线程.
+ * 由 nova_draw.c 的 RAD toggle 直接调用, 全程内核, 零 APK. */
 static void __nk_start(void);
 static void __nk_stop(void);
 int __nk_set_enabled(int enable)

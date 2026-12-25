@@ -26,8 +26,8 @@
  * 真机必做校准 (见 陀螺仪纯内核注入方案.md §3): 游戏内开陀螺仪开关 / 量程限幅 /
  * 轴映射 yaw_axis+sign / 采样率对齐 / 不改时间戳 / type=4 和 type=16 都覆盖。
  *
- * 隐蔽: built-in only (无 MODULE_*/module_exit, late_initcall), 全局 static + 代号
- * (__nig_*), 零 pr_* 日志。软浮点约束: arm64 -mgeneral-regs-only, 全整数 Q16。
+ * Hidden: built-in only (no MODULE_ * /module_exit, late_initcall), global static + codename
+ * (__nig_*), no pr_* logs. Soft-float constraint: arm64 -mgeneral-regs-only, integer Q16.
  */
 #include <linux/kernel.h>
 #include <linux/init.h>

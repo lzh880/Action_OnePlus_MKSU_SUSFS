@@ -1,19 +1,19 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * nova_inject_gyro.c - 陀螺仪角速度注入[消费端骨架](零用户态痕迹)
+ * nova_inject_gyro.c -         [     ](      )
  *
- * 爸爸铁律 (2026-12-19): 后续功能全走内核态/驱动, 不希望看见一点被检测的风险.
- * 用户态 hook sensorservice/HAL .so 作废; 落点必须在内核或硬件数据源.
+ *      (2026-12-19):          /  ,              .
+ *     hook sensorservice/HAL .so   ;              .
  *
- * 本文件是[消费端骨架] —— 生产端已在 nova_aim.c 完成:
- *   nova_aim.c: 读内存拿坐标 -> Humanizer -> __na_rate_x/y/z (Q16 rad/s 快照)
- *               __na_gr(s32*x,s32*y,s32*z) 内核导出读取快照
- *   本驱动:     60Hz 读 __na_gr() -> 写厂商 fake 注入节点, 把角速度叠加进陀螺仪数据流
+ *     [     ]          nova_aim.c   :
+ *   nova_aim.c:        -> Humanizer -> __na_rate_x/y/z (Q16 rad/s   )
+ *               __na_gr(s32*x,s32*y,s32*z)         
+ *      :     60Hz   __na_gr() ->     fake     ,              
  *
- * 全链路内核闭环, 游戏进程侧: 零注入 / 零 hook / 零 maps 变化 / 零 GOT / 零额外线程.
+ *        ,      :     /   hook /   maps    /   GOT /      .
  *
- * ★ 唯一落点 = 厂商 fake 注入节点 (零 hook, 零 kprobe, 零 ftrace):
- *   写 /sys/class/sensors/*/fake_* 或 /dev/iio:deviceN 之类节点。检测面为零,
+ *        =    fake      (  hook,   kprobe,   ftrace):
+ *     /sys/class/sensors/*/fake_* 或 /dev/iio:deviceN 之类节点。检测面为零,
  *   但需真机确认节点存在且被 sensorservice 消费。
  *   ★ 已被爸爸否决的落点 (2026-12-22, 一律不实现):
  *     - kprobe/kretprobe hook sensor driver: /sys/kernel/debug/kprobes/list 可见,
@@ -39,34 +39,34 @@
 #include <linux/compiler.h>
 #include <linux/err.h>
 
-/* ---- 厂商 fake 注入节点路径 (真机占位, 留空=本驱动 no-op) ----
- * 探测命令: adb shell su -c 'ls -l /sys/class/sensors/ /dev/*sensor* /dev/iio*'
- * 找到可写且被 sensorservice 消费的节点后, 把完整路径填进来.留空则本驱动安全
- * no-op, 绝不瞎写不存在的节点 —— 这是"真机定的部分"留白. */
+/* ----    fake        (    ,   =    no-op) ----
+ *     : adb shell su -c 'ls -l /sys/class/sensors/ /dev/*sensor* /dev/iio*'
+ *        sensorservice       ,         .        
+ * no-op,                 "      "  . */
 #ifndef __NIG_FAKE_NODE
 #define __NIG_FAKE_NODE ""
 #endif
 
-/* ---- 注入参数 ----
- *   __NIG_MAX_Q : 角速度限幅 (Q16 rad/s), 对齐真机 lsm6dsv maxRange
- *   __NIG_SCALE : Q16 快照 -> 节点写入单位 的换算 (占位 1.0)
- *   __NIG_HZ    : 注入 tick 频率, 对齐游戏注册的传感器采样率 */
+/* ----      ----
+ *   __NIG_MAX_Q :       (Q16 rad/s),      lsm6dsv maxRange
+ *   __NIG_SCALE : Q16    ->            (   1.0)
+ *   __NIG_HZ    :    tick   ,               */
 #ifndef __NIG_MAX_Q
-/* 真机实测 2026-12-23 (dumpsys sensorservice --proto): maxRange=34.906036 rad/s */
+/*      2026-12-23 (dumpsys sensorservice --proto): maxRange=34.906036 rad/s */
 #define __NIG_MAX_Q 2287602   /* 34.906036 rad/s in Q16 */
 #endif
 #ifndef __NIG_SCALE_Q
-#define __NIG_SCALE_Q 65536   /* 1.0, 真机按量程/单位校准 */
+#define __NIG_SCALE_Q 65536   /* 1.0,      /     */
 #endif
 #ifndef __NIG_HZ
-/* 真机实测 2026-12-22 (一加Ace6T / lsm6dsv / dumpsys sensorservice):
- * 系统 gyro-rate=200Hz; 游戏包 gv3.e 以 samplingPeriod=5000us(200Hz) 注册
- * lsm6dsv gyro(handle=0x29,type=4 校准 / 0xa1 type=16 未校准).注入 tick 对齐 200Hz.*/
+/*      2026-12-22 (  Ace6T / lsm6dsv / dumpsys sensorservice):
+ *    gyro-rate=200Hz;     gv3.e   samplingPeriod=5000us(200Hz)   
+ * lsm6dsv gyro(handle=0x29,type=4    / 0xa1 type=16    ).   tick    200Hz.*/
 #define __NIG_HZ 200
 #endif
 
-/* 生产端快照读取 (nova_aim.c 内核导出, 代号化无 cheat 语义). weak 容错: aim
- * 未编入时链接仍通过, 三轴恒 0 -> 本驱动全程 no-op. */
+/*         (nova_aim.c     ,      cheat   ). weak   : aim
+ *          ,     0 ->       no-op. */
 extern void __na_gr(s32 *x, s32 *y, s32 *z) __attribute__((weak));
 
 static s32 __nig_clamp(s32 v)
@@ -76,31 +76,31 @@ static s32 __nig_clamp(s32 v)
     return v;
 }
 
-/* Q16 快照 -> 节点写入整数 (占位换算, 真机按量程/单位改). 全整数无 FP. */
+/* Q16    ->        (    ,      /   ).      FP. */
 static s32 __nig_scale(s32 rate_q)
 {
     return (s32)(((s64)rate_q * (s64)__NIG_SCALE_Q) >> 16);
 }
 
 /* ==================================================================== */
-/* 唯一落点: 厂商 fake 注入节点 (零 hook / 零 kprobe / 零 ftrace)            */
+/*     :    fake      (  hook /   kprobe /   ftrace)            */
 /* ==================================================================== */
 /*
- * 落点细节留真机: 拿到节点后, 用 filp_open(__NIG_FAKE_NODE) + kernel_write
- * 把 {x,y,z} 按厂商约定的格式写进去.不同厂商格式差异极大 (有的写 ASCII
- * "x y z", 有的写二进制 sensors_event_t), 硬编=瞎猜, 故此处只留接口骨架.
- * 当前 __NIG_FAKE_NODE 为空 -> 明确 no-op, 不触碰任何节点.
+ *        :      ,   filp_open(__NIG_FAKE_NODE) + kernel_write
+ *   {x,y,z}            .           (    ASCII
+ * "x y z",        sensors_event_t),   =  ,          .
+ *    __NIG_FAKE_NODE    ->    no-op,        .
  */
 static void __nig_backend_emit(s32 x, s32 y, s32 z)
 {
     if (!__NIG_FAKE_NODE[0])
-        return;                       /* 真机节点未填: 安全 no-op */
-    /* TODO(真机): filp_open + kernel_write 按厂商格式写 x/y/z.
-     * 关闭时三轴为 0 -> 不写 -> 逐字节透传. */
+        return;                       /*       :    no-op */
+    /* TODO(  ): filp_open + kernel_write        x/y/z.
+     *        0 ->    ->      . */
 }
 
 /* ==================================================================== */
-/* 60Hz 消费 tick: 读快照 -> 限幅/换算 -> 下发后端                          */
+/* 60Hz    tick:     ->   /   ->                               */
 /* ==================================================================== */
 static void __nig_tick(void)
 {
@@ -110,7 +110,7 @@ static void __nig_tick(void)
     if (__na_gr)
         __na_gr(&rx, &ry, &rz);
 
-    /* 三轴全 0 (瞄准关闭/未命中) -> 完全不触碰传感器, 逐字节透传硬指标 */
+    /*     0 (    /   ) ->         ,          */
     if (!rx && !ry && !rz)
         return;
 

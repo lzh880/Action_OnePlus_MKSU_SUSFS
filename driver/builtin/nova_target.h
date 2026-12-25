@@ -87,9 +87,9 @@ struct nova_target *__na_gt(int *out_count);
 void __na_sfs(u32 w, u32 h);
 
 /* ------------------------------------------------------------------ *
- * 世界坐标快照 (给 nova_net.c 异地共享雷达用, 不改动上面冻结的绘制契约)。*
- * nova_aim 在 __na_scan_targets 里顺带填好, 双缓冲发布; nova_net kthread 读。
- * 坐标全部 int32 厘米 (arm64 GKI 软浮点约束), 敌人为相对 self 的偏移。    *
+ * 世界坐标快照 (给 nova_net.c 异地共享雷达用, 不改动上面冻结的绘制契约).*
+ * nova_aim 在 __na_scan_targets 里顺带填好, 双缓冲发布; nova_net kthread 读.
+ * 坐标全部 int32 厘米 (arm64 GKI 软浮点约束), 敌人为相对 self 的偏移.    *
  * ------------------------------------------------------------------ */
 #define NOVA_WORLD_ENEMY_MAX  8
 struct nova_world_enemy {
@@ -103,8 +103,8 @@ struct nova_world_snap {
 };
 
 /*
- * 只读世界坐标快照 (nova_aim.c 定义)。无锁读取; 调用方视为不可变。
- * 无有效快照(未激活/未校准)时返回 NULL。
+ * 只读世界坐标快照 (nova_aim.c 定义).无锁读取; 调用方视为不可变.
+ * 无有效快照(未激活/未校准)时返回 NULL.
  */
 struct nova_world_snap *__na_get_world_snap(void);
 

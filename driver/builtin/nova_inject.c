@@ -49,6 +49,8 @@
 #include <linux/workqueue.h>
 #include <linux/hrtimer.h>
 #include <linux/jiffies.h>
+#include <linux/input/mt.h>
+#include <linux/ktime.h>
 
 /*     :           ,    getevent -p           IC
  *        (name/vendor/product/version/phys),             
@@ -276,7 +278,7 @@ void __ni_moba_press(int sx, int sy, int ex, int ey)
     __ni_moba_down = 1;
     /*      165Hz      (hrtimer_start   atomic/filter      ) */
     if (__ni_moba_timer.function)
-        hrtimer_start(&__ni_moba_timer, us_to_ktime(__NI_MOBA_PERIOD_US),
+        hrtimer_start(&__ni_moba_timer, ns_to_ktime((u64)__NI_MOBA_PERIOD_US * NSEC_PER_USEC),
                       HRTIMER_MODE_REL);
     __ni_down(sx, sy, __ni_rand(30, 45),
               __ni_moba_major, __ni_moba_minor, __ni_moba_ori);
@@ -310,7 +312,7 @@ void __ni_moba_select(int slot, int vx, int vy)
     unsigned long fl;
     int tx, ty;
 
-    if (!__na_moba_select_slot || !__na_moba_select_slot(slot))
+    if (!__na_moba_select_slot(slot))
         return;
     if (!__na_moba_track(&tx, &ty)) {
         tx = vx; ty = vy;
@@ -329,7 +331,7 @@ static void __ni_moba_tick(void)
     int tx, ty;
     unsigned long fl;
 
-    if (!READ_ONCE(__ni_moba_down) || !__na_moba_track)
+    if (!READ_ONCE(__ni_moba_down))
         return;
     if (!__na_moba_track(&tx, &ty))
         return;
@@ -356,7 +358,7 @@ static void __ni_moba_work_fn(struct work_struct *w)
 static enum hrtimer_restart __ni_moba_timer_fn(struct hrtimer *t)
 {
     schedule_work(&__ni_moba_work);
-    hrtimer_forward_now(t, us_to_ktime(__NI_MOBA_PERIOD_US));
+    hrtimer_forward_now(t, ns_to_ktime((u64)__NI_MOBA_PERIOD_US * NSEC_PER_USEC));
     return HRTIMER_RESTART;
 }
 

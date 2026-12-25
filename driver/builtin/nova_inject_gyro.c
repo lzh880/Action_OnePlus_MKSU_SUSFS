@@ -13,18 +13,19 @@
  *        ,      :     /   hook /   maps    /   GOT /      .
  *
  *        =    fake      (  hook,   kprobe,   ftrace):
- *     /sys/class/sensors/*/fake_* 或 /dev/iio:deviceN 之类节点。检测面为零,
- *   但需真机确认节点存在且被 sensorservice 消费。
- *   ★ 已被爸爸否决的落点 (2026-12-22, 一律不实现):
- *     - kprobe/kretprobe hook sensor driver: /sys/kernel/debug/kprobes/list 可见,
- *       自废隐蔽, 与"扫 kprobe/ftrace 全打空"原则正面冲突 —— 不做。
- *     - uinput 伪设备: getDeviceId 可识破设备号偏大 —— 不做。
+ *     /sys/class/sensors/*/fake_* or /dev/iio:deviceN style nodes. Zero detection surface,
+ *   but must confirm node exists on device and is consumed by sensorservice.
+ *   * Rejected landing spots (2026-12-22, never implement):
+ *     - kprobe/kretprobe hook sensor driver: visible in /sys/kernel/debug/kprobes/list,
+ *       self-defeating stealth, conflicts with "scan kprobe/ftrace all empty" rule - skip.
+ *     - uinput fake device: getDeviceId can spot oversized device id - skip.
  *
- * ★ 关闭逐字节透传硬指标: __na_rate_x/y/z 全 0 时本驱动【不写任何节点/不发任何事件】,
- *   传感器数据逐字节原生透传 (vv_gyrokm README:24)。
+ *   * Disable raw passthrough hard requirement: when __na_rate_x/y/z all 0 this driver
+ *     writes NO node / emits NO event. Raw sensor data passthrough (vv_gyrokm README:24).
  *
- * 真机必做校准 (见 陀螺仪纯内核注入方案.md §3): 游戏内开陀螺仪开关 / 量程限幅 /
- * 轴映射 yaw_axis+sign / 采样率对齐 / 不改时间戳 / type=4 和 type=16 都覆盖。
+ *   Real-device calibration (see gyro kernel injection plan.md section 3): in-game gyro
+ *   switch / range clamp / yaw_axis+sign mapping / sample rate align / no timestamp edit /
+ *   cover both type=4 and type=16.
  *
  * Hidden: built-in only (no MODULE_ * /module_exit, late_initcall), global static + codename
  * (__nig_*), no pr_* logs. Soft-float constraint: arm64 -mgeneral-regs-only, integer Q16.

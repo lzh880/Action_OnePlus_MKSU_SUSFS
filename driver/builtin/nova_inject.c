@@ -26,13 +26,13 @@
  *      :arm64 GKI -mgeneral-regs-only.        /    
  *   (Q16 s32),  struct     (     )        .
  *
- *   :built-in only(  MODULE_*/module_exit，late_initcall），全局 static
- * +代号（__ni_*），零 pr_* 日志。
+ *   :built-in only(  MODULE_ * /module_exit, late_initcall), global static
+ * + code name (__ni_*), no pr_* logs.
  *
- * 角速度来源：nova_aim.c 的 __na_gr()（内核 extern，非 EXPORT_SYMBOL）；闭环全程
- * 无 nova/cheat 语义符号进 /proc/kallsyms。
+ * Angular velocity source: nova_aim.c __na_gr() (kernel extern, not EXPORT_SYMBOL);
+ * no nova/cheat semantic symbol in /proc/kallsyms.
  *
- * API 核对（torvalds/linux v6.12）：
+ * API check (torvalds/linux v6.12):
  *   include/linux/input.h  input_allocate_device/input_register_device/
  *     input_set_abs_params/input_mt_init_slots/input_report_abs/input_sync
  *   include/linux/random.h get_random_u32

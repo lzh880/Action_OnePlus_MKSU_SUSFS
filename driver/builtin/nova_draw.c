@@ -267,6 +267,7 @@ static void __zq_do_exit(void);
 static void __zq_rearm(void);
 static void __zq_rl_geom(struct iosys_map *map, const struct drm_framebuffer *fb);
 static int __zq_rl_x, __zq_rl_y, __zq_rl_w, __zq_rl_h;
+static u32 __zq_swallow_en, __zq_vkey_en;
 
 /* 配件/子弹逐项单选子页: 子页用独立状态位, 不占用 __zq_page tab 槽 */
 #define __ZQ_SUB_NONE  0     /* 主菜单 */
@@ -3590,8 +3591,8 @@ static bool __zq_on_touch_up(void)
 /* ------------------------------------------------------------------ */
 /* input filter -- pass-through for volume/non-panel, swallow on widget */
 /* ------------------------------------------------------------------ */
-static u32 __zq_swallow_en = 0;              /* default PASS; enable after 实测 */
-static u32 __zq_vkey_en = 1;                 /* VKEY 开关: 音量键呼出/隐藏菜单 */
+__zq_swallow_en = 0;              /* default PASS; enable after 实测 */
+__zq_vkey_en = 1;                 /* VKEY 开关: 音量键呼出/隐藏菜单 */
 
 static bool __zq_flt(struct input_handle *h, unsigned int type,
                      unsigned int code, int value)

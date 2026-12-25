@@ -1,23 +1,23 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * nova_loot_catalog.h - VV loot_catalog.json 静态化 (纯内核只读数据).
- * 由 _gen_nova_loot_catalog.py 从 VV 启动器 assets/loot_catalog.json 生成.
- * 118 项 VV 原表 + 8 项新增特殊物资 (空投/淘汰盒子/金叉/信号枪/召唤信号枪/自定义).
- * 配件+弹匣 39 项与子弹 7 项支持逐项位图独立勾选.
- * 无动态分配,无字符串池,无用户态依赖, 只读 .rodata.
+ * nova_loot_catalog.h - VV loot_catalog.json     (       ).
+ *   _gen_nova_loot_catalog.py   VV     assets/loot_catalog.json   .
+ * 118   VV    + 8         (  /    /  /   /     /   ).
+ *   +   39      7            .
+ *      ,     ,      ,    .rodata.
  */
 #ifndef NOVA_LOOT_CATALOG_H
 #define NOVA_LOOT_CATALOG_H
 
 struct nova_loot_entry {
-    u32         item_id;     /* VV itemId, 位图索引 = 表中下标 */
+    u32         item_id;     /* VV itemId,      =      */
     u32         category;    /* enum in nova_loot.h */
-    const char *cls;         /* UE4 Pickup 类名 (子串匹配) */
-    const char *name;        /* 原始英文物资名 */
-    const char *tag;         /* <=6 字符 ASCII 短标, 5x7 字库直画 */
-    u32         text_color;  /* ARGB 低 24 位 RGB, 来自 VV */
+    const char *cls;         /* UE4 Pickup    (    ) */
+    const char *name;        /*         */
+    const char *tag;         /* <=6    ASCII   , 5x7      */
+    u32         text_color;  /* ARGB   24   RGB,    VV */
     u32         outline_color;
-    const char *zh;          /* 中文名 (配件/弹匣/子弹), 其余为 NULL */
+    const char *zh;          /*     (  /  /  ),     NULL */
 };
 
 #define NOVA_LOOT_CAT_N  126
@@ -141,7 +141,7 @@ static const struct nova_loot_entry __na_loot_cat[NOVA_LOOT_CAT_N] = {
     /* 115 */ { 602003, NOVA_LC_THROW, "BP_Grenade_Burn_Weapon_Wrapper_C", "Molotov", "MOLOTO", 0xffFFF266, 0xff000000 },
     /* 116 */ { 602004, NOVA_LC_THROW, "BP_Grenade_Shoulei_Weapon_Wrapper_C_1", "Grenade", "GRENAD", 0xffFFF266, 0xff000000 },
     /* 117 */ { 3000312, NOVA_LC_NEWS, "BP_GameCoin_Pickup_C", "GameCoin", "GAMECO", 0xffFFF266, 0xff000000 },
-    /* ---- 追加 8 项: 真机类名子串; 偏移未校准时不会产生假坐标 ---- */
+    /* ----    8  :       ;               ---- */
     /* 118 */ { 900001, NOVA_LC_AIRDROP, "AirDrop", "Airdrop", "AIRDRP", 0xffff4040, 0xff000000 },
     /* 119 */ { 900002, NOVA_LC_BOX, "DeathBox", "DeadBox", "DEADBX", 0xffffff40, 0xff000000 },
     /* 120 */ { 900003, NOVA_LC_GOLD, "GoldCross", "GoldCross", "GOLDCR", 0xffffd700, 0xff000000 },
@@ -152,30 +152,30 @@ static const struct nova_loot_entry __na_loot_cat[NOVA_LOOT_CAT_N] = {
     /* 125 */ { 900008, NOVA_LC_CUSTOM, "BP_", "Custom", "CUSTOM", 0xff00ffff, 0xff000000 },
 };
 
-/* 珍贵物资独立表 (空投限定枪 + 特殊子弹 + 信号枪/召回/金叉).
- * 与 __na_loot_cat 分离, 不污染原表 126 项位图; 命中后在普通物资上叠加
- * 专属标注 + 竖列表. 纯 .rodata, 全部短标 <=6 字符 (5x7 字库). */
+/*         (      +      +    /  /  ).
+ *   __na_loot_cat   ,       126    ;            
+ *      +    .   .rodata,      <=6    (5x7   ). */
 #define NOVA_LOOT_RARE_N  19
 static const struct nova_loot_entry __na_rare_cat[NOVA_LOOT_RARE_N] = {
-    /*  0 空投枪 */ { 901001, NOVA_LC_AIRWEAPON, "BP_Sniper_AWM_Wrapper_C_1",   "AWM",        "AWM",    0xffff40c0, 0xff000000 },
-    /*  1 空投枪 */ { 901002, NOVA_LC_AIRWEAPON, "BP_WEP_Mk14_Pickup_C_1",      "Mk14 EBR",   "MK14",   0xffffa040, 0xff000000 },
-    /*  2 空投枪 */ { 901003, NOVA_LC_AIRWEAPON, "BP_Rifle_Groza_Wrapper_C_1",  "Groza",      "GROZA",  0xffffa040, 0xff000000 },
-    /*  3 空投枪 */ { 901004, NOVA_LC_AIRWEAPON, "BP_Other_M249_Wrapper_C_1",   "M249",       "M249",   0xffff40c0, 0xff000000 },
-    /*  4 空投枪 */ { 901005, NOVA_LC_AIRWEAPON, "MG3",                         "MG3",        "MG3",    0xffff40c0, 0xff000000 },
-    /*  5 空投枪 */ { 901006, NOVA_LC_AIRWEAPON, "P90",                         "P90",        "P90",    0xffff40c0, 0xff000000 },
-    /*  6 空投枪 */ { 901007, NOVA_LC_AIRWEAPON, "AMR",                         "AMR",        "AMR",    0xffff40c0, 0xff000000 },
-    /*  7 空投枪 */ { 901008, NOVA_LC_AIRWEAPON, "M200",                        "M200",       "M200",   0xffff40c0, 0xff000000 },
-    /*  8 特殊弹 */ { 901009, NOVA_LC_AIRWEAPON, "300Magnum",                   ".300 Mag",   "300MG",  0xffffff40, 0xff000000 },
-    /*  9 特殊弹 */ { 901010, NOVA_LC_AIRWEAPON, "Ammo_300Magnum",              ".300 Mag",   "300MG",  0xffffff40, 0xff000000 },
-    /* 10 特殊弹 */ { 901011, NOVA_LC_AIRWEAPON, "Ammo_458",                    ".458 Mag",   "458MG",  0xffffff40, 0xff000000 },
-    /* 11 特殊弹 */ { 901012, NOVA_LC_AIRWEAPON, "BP_Ammo_300Magnum_Pickup_C_1",".300 Mag",   "300MG",  0xffffff40, 0xff000000 },
-    /* 12 信号枪 */ { 901013, NOVA_LC_AIRWEAPON, "BP_Pistol_FlareGun_Wrapper_C", "FlareGun",   "FLAREG", 0xffffff80, 0xff000000 },
-    /* 13 信号弹 */ { 901014, NOVA_LC_AIRWEAPON, "BP_Ammo_Flare_Pickup_C",       "FlareAmmo",  "FLRAMM", 0xffffff80, 0xff000000 },
-    /* 14 召唤 */   { 901015, NOVA_LC_AIRWEAPON, "RecallFlare",                  "RecallFlare","RCLFLR", 0xff40ffff, 0xff000000 },
-    /* 15 召唤 */   { 901016, NOVA_LC_AIRWEAPON, "BP_Recall_Flare_C",            "RecallFlare","RCLFLR", 0xff40ffff, 0xff000000 },
-    /* 16 金叉 */   { 901017, NOVA_LC_AIRWEAPON, "GoldCross",                    "GoldCross",  "GOLDCR", 0xffffd700, 0xff000000 },
-    /* 17 空投箱 */ { 901018, NOVA_LC_AIRWEAPON, "AirDrop",                      "Airdrop",    "AIRDRP", 0xffff4040, 0xff000000 },
-    /* 18 特殊弹 */ { 901019, NOVA_LC_AIRWEAPON, "300_Mag",                      ".300 Mag",   "300MG",  0xffffff40, 0xff000000 },
+    /*  0     */ { 901001, NOVA_LC_AIRWEAPON, "BP_Sniper_AWM_Wrapper_C_1",   "AWM",        "AWM",    0xffff40c0, 0xff000000 },
+    /*  1     */ { 901002, NOVA_LC_AIRWEAPON, "BP_WEP_Mk14_Pickup_C_1",      "Mk14 EBR",   "MK14",   0xffffa040, 0xff000000 },
+    /*  2     */ { 901003, NOVA_LC_AIRWEAPON, "BP_Rifle_Groza_Wrapper_C_1",  "Groza",      "GROZA",  0xffffa040, 0xff000000 },
+    /*  3     */ { 901004, NOVA_LC_AIRWEAPON, "BP_Other_M249_Wrapper_C_1",   "M249",       "M249",   0xffff40c0, 0xff000000 },
+    /*  4     */ { 901005, NOVA_LC_AIRWEAPON, "MG3",                         "MG3",        "MG3",    0xffff40c0, 0xff000000 },
+    /*  5     */ { 901006, NOVA_LC_AIRWEAPON, "P90",                         "P90",        "P90",    0xffff40c0, 0xff000000 },
+    /*  6     */ { 901007, NOVA_LC_AIRWEAPON, "AMR",                         "AMR",        "AMR",    0xffff40c0, 0xff000000 },
+    /*  7     */ { 901008, NOVA_LC_AIRWEAPON, "M200",                        "M200",       "M200",   0xffff40c0, 0xff000000 },
+    /*  8     */ { 901009, NOVA_LC_AIRWEAPON, "300Magnum",                   ".300 Mag",   "300MG",  0xffffff40, 0xff000000 },
+    /*  9     */ { 901010, NOVA_LC_AIRWEAPON, "Ammo_300Magnum",              ".300 Mag",   "300MG",  0xffffff40, 0xff000000 },
+    /* 10     */ { 901011, NOVA_LC_AIRWEAPON, "Ammo_458",                    ".458 Mag",   "458MG",  0xffffff40, 0xff000000 },
+    /* 11     */ { 901012, NOVA_LC_AIRWEAPON, "BP_Ammo_300Magnum_Pickup_C_1",".300 Mag",   "300MG",  0xffffff40, 0xff000000 },
+    /* 12     */ { 901013, NOVA_LC_AIRWEAPON, "BP_Pistol_FlareGun_Wrapper_C", "FlareGun",   "FLAREG", 0xffffff80, 0xff000000 },
+    /* 13     */ { 901014, NOVA_LC_AIRWEAPON, "BP_Ammo_Flare_Pickup_C",       "FlareAmmo",  "FLRAMM", 0xffffff80, 0xff000000 },
+    /* 14    */   { 901015, NOVA_LC_AIRWEAPON, "RecallFlare",                  "RecallFlare","RCLFLR", 0xff40ffff, 0xff000000 },
+    /* 15    */   { 901016, NOVA_LC_AIRWEAPON, "BP_Recall_Flare_C",            "RecallFlare","RCLFLR", 0xff40ffff, 0xff000000 },
+    /* 16    */   { 901017, NOVA_LC_AIRWEAPON, "GoldCross",                    "GoldCross",  "GOLDCR", 0xffffd700, 0xff000000 },
+    /* 17     */ { 901018, NOVA_LC_AIRWEAPON, "AirDrop",                      "Airdrop",    "AIRDRP", 0xffff4040, 0xff000000 },
+    /* 18     */ { 901019, NOVA_LC_AIRWEAPON, "300_Mag",                      ".300 Mag",   "300MG",  0xffffff40, 0xff000000 },
 };
 
 #endif /* NOVA_LOOT_CATALOG_H */

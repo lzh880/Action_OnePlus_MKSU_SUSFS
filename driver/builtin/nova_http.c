@@ -199,14 +199,14 @@ static void __nh_serve(struct socket *cl)
 /* ---------------- accept 线程 ---------------- */
 /* 非阻塞 accept: 用 O_NONBLOCK 让 accept 没有连接时立即返回 -EAGAIN,
  * 避免 kthread 卡死无法响应 kthread_stop。
- * proto_ops->accept 在 5.x 及 6.12 签名均为 (sk, newsock, flags, kern) 4 参数
- * （kern 是 bool, 表示内核 socket）, 这里直接调用, 与 kernel_accept 内部一致。 */
+ * proto_ops->accept 在当前内核签名为 (sk, newsock, flags) 3 参数,
+ * kern 由 kernel_accept 路径固定为 true, 这里直接调用。 */
 static int __nh_accept_one(struct socket **out)
 {
     int ret;
     *out = NULL;
     if (!__nh_srv) return -EINVAL;
-    ret = __nh_srv->ops->accept(__nh_srv, out, O_NONBLOCK, true);
+    ret = __nh_srv->ops->accept(__nh_srv, out, O_NONBLOCK);
     return ret;
 }
 

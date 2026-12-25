@@ -139,7 +139,7 @@ struct nova_aim_offsets {
     /* v3 追加只读偏移 (APPENDED, 不动前 376B 冻结布局; 0=跳过该字段) */
     uint64_t APawn_IsDowned;        /* 倒地状态 bool/位偏移 (相对 Pawn/PlayerState) */
     uint64_t AActor_OpenState;      /* 空投打开/已捡状态偏移 (0=未开 1=已开) */
-    uint64_t AActor_GoldCross;      /* 超体金叉【是否已打开】状态偏移 (0=未开 1=已打开/已捡) */
+    uint64_t AActor_GoldCross;      /* 超体金叉[是否已打开]状态偏移 (0=未开 1=已打开/已捡) */
     uint64_t ZoneCircles;           /* 安全区/毒圈数组指针偏移 (相对 UWorld) */
     uint64_t ZoneCircleCount;       /* 安全区圈数量偏移 (相对 UWorld) */
     uint64_t VehicleActors;         /* 载具数组指针偏移 (相对 ULevel) */

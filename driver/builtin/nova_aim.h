@@ -155,7 +155,17 @@ struct nova_aim_offsets {
     uint64_t APawn_ThrowItem;       /*         ID/     (    ) */
     uint64_t APawn_ThrowCookMs;     /*      /     ms    (0=       ) */
     uint64_t APawn_ThrowFuseMs;     /*           ms    (0=  cfg   ) */
-}; /* sizeof = 456 (52 u64 + 10*4 + 14*4 = 456) */
+    /* v6 HOK (APPENDED, 456 -> 488B; 0 = unavailable, no fake CD numbers).
+     * Exact field addresses MUST be dumped on device; src == 0 disables. */
+    uint64_t HOK_ECD1;      /* enemy hero skill 1 CD src (float/int ms or s) */
+    uint64_t HOK_ECD2;      /* enemy hero skill 2 CD src */
+    uint64_t HOK_ECD3;      /* enemy hero skill 3 CD src */
+    uint64_t HOK_ECD4;      /* enemy hero skill 4 CD src */
+    uint64_t HOK_ESUM;      /* enemy hero summoner skill CD src */
+    uint64_t HOK_EITM;      /* enemy hero active equipment CD src */
+    uint64_t HOK_EPAS;      /* enemy hero passive equipment CD src */
+    uint64_t HOK_CDScale;   /* bit0: 1 = seconds, 0 = milliseconds */
+}; /* sizeof = 488 (56 u64 + 10*4 + 14*4 = 488) */
 
 /* userspace raycast visibility fallback (kernel cannot call in-process
  * Physics.Raycast without injection -> that would violate the hard rule). */

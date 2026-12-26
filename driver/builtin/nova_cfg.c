@@ -65,6 +65,9 @@ static void __ncfg_defaults_locked(void)
     __ncfg_s.cfg[__NC_S3] = 1;
     __ncfg_s.cfg[__NC_S4] = 1;
     __ncfg_s.cfg[__NC_AVTR] = 1;
+    __ncfg_s.cfg[__NC_VGATE] = 1;   /*     :           */
+    __ncfg_s.cfg[__NC_HOKCD] = 1;   /*     :          CD   */
+    __ncfg_s.cfg[__NC_HOKGT] = 1;   /*     :              */
     __ncfg_s.cfg[__NC_SHARE2] = 0;
     __ncfg_s.cfg[__NC_SHRNG] = 100;
     __ncfg_s.cfg[__NC_SHSRC] = 0;

@@ -2010,7 +2010,7 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
 /* ------------------------------------------------------------------ */
 /* ---------- VV compact rows: no cell border, capsule switch/value at row end ---------- */
 /* VV solid capsule switch: 26x10 @fb, ON = ice-blue + right knob, OFF = dark + left knob. */
-static void __zq_vv_row(const struct drm_map *map, struct drm_framebuffer *fb,
+static void __zq_vv_row(struct iosys_map *map, const struct drm_framebuffer *fb,
                         u32 fourcc, u32 x, u32 y, u32 w, const char *label,
                         s32 kind, s32 val, u32 title_color)
 {
@@ -2106,7 +2106,7 @@ static void __zq_loot_paint_sub(struct iosys_map *map,
     u32 head     = __zq_pixel(__ZQ_VV_HEAD, fourcc);
     u32 empty    = __zq_pixel(__ZQ_VV_EMPTY, fourcc);
     u32 txt      = __zq_pixel(__ZQ_VV_TXT, fourcc);
-    u32 sub      = __zq_pixel(__ZQ_VV_SUB, fourcc);
+    u32 sub_clr  = __zq_pixel(__ZQ_VV_SUB, fourcc);
     u32 r, c, maxs = __zq_sub_max_scroll(sub);
     const char *title = (sub == __ZQ_SUB_AMMO) ? "子弹单独绘制" : "配件单独绘制";
     /* VV               +         */
@@ -2137,11 +2137,11 @@ static void __zq_loot_paint_sub(struct iosys_map *map,
         }
     }
     __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 6,
-                         __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "第", sub);
+                         __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "第", sub_clr);
     __zq_num(map, fb, __ZQ_PANEL_X + 26,
-             __ZQ_PANEL_Y + __ZQ_PANEL_H - 12, (s32)(scroll + 1), sub, 1);
+             __ZQ_PANEL_Y + __ZQ_PANEL_H - 12, (s32)(scroll + 1), sub_clr, 1);
     __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 38,
-                         __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "页 上下滑", sub);
+                         __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "页 上下滑", sub_clr);
 }
 static bool __zq_loot_touch_sub(int x, int y, int dy)
 {
@@ -2293,9 +2293,6 @@ static void __zq_paint_group_sub(struct iosys_map *map,
     u32 scroll = READ_ONCE(__zq_sub_scroll);
     u32 maxs = __zq_group_rows(sub) > __ZQ_SUB_ROWS ?
                __zq_group_rows(sub) - __ZQ_SUB_ROWS : 0;
-    u32 on  = __zq_pixel(__ZQ_VV_ON, fourcc);
-    u32 off = __zq_pixel(__ZQ_VV_OFF, fourcc);
-    u32 sld = __zq_pixel(__ZQ_VV_SLD, fourcc);
     u32 bg  = __zq_pixel(__ZQ_VV_BG, fourcc);
     u32 bd  = __zq_pixel(__ZQ_VV_EDGE, fourcc);
     u32 sep = __zq_pixel(__ZQ_VV_SEP, fourcc);

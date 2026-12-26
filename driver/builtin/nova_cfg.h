@@ -227,6 +227,10 @@ enum {
     __NC_PINDIST   = 147, /*          (  80, 0=  ) */
     __NC_PINC      = 148, /*        0..9 (  0= ) */
     __NC_PINCDBG   = 149, /*   :       /  /    (  0) */
+    /* v6 HOK: 150..153 (real-visibility gate + enemy CD readout) */
+    __NC_VGATE     = 150, /* HOK true-visibility gate (FB red box) */
+    __NC_HOKCD     = 151, /* HOK enemy CD readout (1/2/3/4+SUM+ACT+PAS) */
+    __NC_HOKGT     = 152, /* HOK skill gate on real visibility */
 };
 
 #endif /* NOVA_CFG_H */

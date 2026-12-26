@@ -177,14 +177,9 @@ jobs:
           echo "=== 已删除死分支测试项目, 剩余project数: ==="
           grep -c '<project ' .repo/manifests/${{ github.event.inputs.FEIL }}.xml
           repo sync --no-tags --no-clone-bundle
-          if [  -e kernel_platform/common/BUILD.bazel ]; then
-          sed -i '/^[[:space:]]*"protected_exports_list"[[:space:]]*:[[:space:]]*"android\/abi_gki_protected_exports_aarch64",$/d' kernel_platform/common/BUILD.bazel
-          fi
-          if [  -e kernel_platform/msm-kernel/BUILD.bazel ]; then
-          sed -i '/^[[:space:]]*"protected_exports_list"[[:space:]]*:[[:space:]]*"android\/abi_gki_protected_exports_aarch64",$/d' kernel_platform/msm-kernel/BUILD.bazel
-          fi
-          rm kernel_platform/common/android/abi_gki_protected_exports_* || echo "No protected exports!"
-          rm kernel_platform/msm-kernel/android/abi_gki_protected_exports_* || echo "No protected exports!"
+          # KMI protected exports kept intact; custom built-in drivers only add symbols
+          # to oplus symbol list, so strict KMI stays compatible with stock vendor modules.
+          # Lock kernel release to exact device stock: 6.12.38-android16-5-g844001fb8721-ab14552068-4k
 
       # 删除 -dirty 后缀
       # 容错: Ace6T(sm8845/canoe)的manifest只有 common, 无 msm-kernel, dtc 叫 qcom-dtc。
@@ -201,9 +196,20 @@ jobs:
               echo "skip (not found): $f"
             fi
           done
-          if [ -f common/scripts/setlocalversion ]; then
-            sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' common/scripts/setlocalversion
-          fi
+          # Pin common/ to exact device stock GKI commit 844001fb8721 (2025-12-05).
+          # Stock PLR110_16.0.5.702 kernel is 6.12.38-android16-5-g844001fb8721-ab14552068-4k
+          # (Dec 5 2025); branch HEAD c1102892bf2e is 10 months newer and diverges in
+          # gki/aarch64/abi.stg + Makefile OPLUS_FEATURE_CHG_BASIC, causing boot loop.
+          (cd common && git fetch --depth=1 origin 844001fb8721 && git checkout -f FETCH_HEAD)
+          echo "[PIN] common/ -> $(cd common && git rev-parse --short HEAD)"
+          # Restore exact stock release string: Kleaf sets LOCALVERSION=-o-g<commit> from git HEAD;
+          # override scripts/setlocalversion to emit the stock suffix verbatim.
+          cat > common/scripts/setlocalversion <<'SLEOF'
+          #!/bin/sh
+          echo "-android16-5-g844001fb8721-ab14552068-4k"
+          SLEOF
+          chmod +x common/scripts/setlocalversion
+          echo "[LOCK] common/scripts/setlocalversion -> -android16-5-g844001fb8721-ab14552068-4k"
           git add -A
           git commit -m "Force remove -dirty suffix from kernel version" || echo "No changes to commit (OK)"
 
@@ -580,7 +586,7 @@ jobs:
           # Critical: oplus_build_kernel.sh pipes prepare_vendor.sh; use pipefail so any
           # sub-command failure fails this step (no more "build ERROR but step success").
           set -o pipefail
-          SYSTEM_DLKM_RE_SIGN=0 BUILD_SYSTEM_DLKM=0 KMI_SYMBOL_LIST_STRICT_MODE=0 \
+          SYSTEM_DLKM_RE_SIGN=0 BUILD_SYSTEM_DLKM=0 \
             ./kernel_platform/oplus/build/oplus_build_kernel.sh ${{ github.event.inputs.CPUD }} ${{ github.event.inputs.BUILD_METHOD }} 2>&1 | tee "$GITHUB_WORKSPACE/build_kernel.log"
           RC=${PIPESTATUS[0]}
           echo "build_kernel rc=$RC"

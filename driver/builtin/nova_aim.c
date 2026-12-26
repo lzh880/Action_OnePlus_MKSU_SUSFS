@@ -366,6 +366,17 @@ static struct nova_aim_offsets __na_off = {
 static u32      __na_ray_slot;
 static u32      __na_ray_valid;
 static u32      __na_ray_vis;
+/* HOK real-visibility gate: DRM pixel scan + userspace raycast votes.
+ * __na_ray_valid carries the userspace raycast result (2/3 vote from camera
+ * to head/chest/feet). __na_drm_vis_valid carries the DRM framebuffer pixel
+ * verification (game actually rendered the enemy red). Both are optional:
+ * when neither is configured, __na_off.AActor_bVisible remains authoritative.
+ * A target is aim-eligible ONLY when its FB box is painted VISIBLE_RED
+ * (cfg135), which is the exact "game showed him on screen" condition. */
+#define __NA_DRM_VIS_MAX  NOVA_TARGET_MAX
+static u32      __na_drm_vis_valid;
+static u32      __na_drm_vis_n;
+static u8       __na_drm_vis_px[__NA_DRM_VIS_MAX];
 
 /* ----      (cfg86):               ,         ----
  *      /                read/     watching;   
@@ -562,6 +573,7 @@ static u32      __na_moba_prev_n;
 static int      __na_moba_prev_front;
 static unsigned long __na_moba_prev_j;
 static u32 __na_moba_aim_en;
+static u32 __na_moba_vis_gate;  /* cfg152: 1 = block skills on non-real-vis targets */
 static u32 __na_moba_skills = 0xf;       /* bit0..3 = 1/2/3/4       ,      */
 static int __na_moba_lock = -1;          /*             */
 void __na_set_moba_aim(int enable)
@@ -574,11 +586,45 @@ void __na_set_moba_skills(u32 mask)
 {
     WRITE_ONCE(__na_moba_skills, mask & 0xf);
 }
+void __na_set_moba_vis_gate(int enable)
+{
+    WRITE_ONCE(__na_moba_vis_gate, enable ? 1u : 0u);
+    if (!enable) __na_moba_lock = -1;
+}
 int __na_moba_skill_allowed(int slot)
 {
     if (slot < 0 || slot > 3)
         return 0;
-    return (int)((READ_ONCE(__na_moba_skills) >> slot) & 1u);
+    if (!((READ_ONCE(__na_moba_skills) >> slot) & 1u))
+        return 0;
+    /* When the real-visibility gate is on, a skill is released only if a
+     * game-rendered (VISIBLE_RED) target is locked; otherwise the touch
+     * gesture falls through to the game untouched. */
+    if (READ_ONCE(__na_moba_vis_gate) &&
+        READ_ONCE(__na_curgame) == __NA_GAME_HOK) {
+        int cnt = 0;
+        struct nova_target *tg = __na_gt(&cnt);
+        int lock = READ_ONCE(__na_moba_lock);
+        if (!tg || lock < 0 || lock >= cnt || !tg[lock].visible)
+            return 0;
+    }
+    return 1;
+}
+/* Called by nova_draw.c after the VISIBLE_RED (cfg135) scan has run.
+ * Pixels are the ground truth of "the game actually drew this enemy".
+ * Stale results (>3 scan frames) are discarded, never treated as visible. */
+void __na_set_drm_vis(const u8 *px, u32 n)
+{
+    u32 i;
+    if (!px || n > __NA_DRM_VIS_MAX) {
+        WRITE_ONCE(__na_drm_vis_valid, 0);
+        WRITE_ONCE(__na_drm_vis_n, 0);
+        return;
+    }
+    for (i = 0; i < n; i++)
+        __na_drm_vis_px[i] = px[i] ? 1u : 0u;
+    WRITE_ONCE(__na_drm_vis_n, n);
+    smp_store_release(&__na_drm_vis_valid, 1u);
 }
 /*      :      caller     __na_gt()      (0..NOVA_TARGET_MAX) */
 int __na_moba_select_slot(int slot)
@@ -1502,6 +1548,16 @@ static void __na_scan_targets(void)
         /* userspace raycast fallback overrides (SET_RAY),     */
         if (__na_ray_valid && __na_ray_slot == out)
             vis = __na_ray_vis;   /* value supplied by userspace raycast */
+        /* HOK "real visibility" gate: only the HOK CD/visibility feeder
+         * (userspace raycast or DRM-pixel scan) can clear a false bVisible.
+         * It never promotes a hidden target to visible. */
+        if (READ_ONCE(__na_curgame) == __NA_GAME_HOK &&
+            (__na_ray_valid || __na_drm_vis_valid)) {
+            u32 rv = __na_ray_valid ? __na_ray_vis : 0u;
+            u32 dv = (__na_drm_vis_valid && out < __na_drm_vis_n)
+                     ? __na_drm_vis_px[out] : 0u;
+            vis = (vis && rv && dv) ? 1u : 0u;
+        }
 
         /* world snap:      self      (  ,   ),        .
          *    W2S    ->    /          (         ).
@@ -1520,6 +1576,34 @@ static void __na_scan_targets(void)
         t->visible = (int)vis;
         t->color = vis ? NOVA_COLOR_VISIBLE : NOVA_COLOR_COVER;
         t->hp = hp >> 16;          /* Q16 -> integer HP */
+        /* HOK enemy cooldowns: read ONLY from dumped fields in __na_off.
+         * A zero/unset address yields -1 (no data) -- never a fake number. */
+        t->cd_s1 = t->cd_s2 = t->cd_s3 = t->cd_s4 = -1;
+        t->cd_sum = t->cd_act = t->cd_pas = -1;
+        if (READ_ONCE(__na_curgame) == __NA_GAME_HOK) {
+            u64 srcs[7];
+            int *dsts[7], k;
+            srcs[0] = __na_off.HOK_ECD1; dsts[0] = &t->cd_s1;
+            srcs[1] = __na_off.HOK_ECD2; dsts[1] = &t->cd_s2;
+            srcs[2] = __na_off.HOK_ECD3; dsts[2] = &t->cd_s3;
+            srcs[3] = __na_off.HOK_ECD4; dsts[3] = &t->cd_s4;
+            srcs[4] = __na_off.HOK_ESUM; dsts[4] = &t->cd_sum;
+            srcs[5] = __na_off.HOK_EITM; dsts[5] = &t->cd_act;
+            srcs[6] = __na_off.HOK_EPAS; dsts[6] = &t->cd_pas;
+            for (k = 0; k < 7; k++) {
+                s32 raw;
+                if (!srcs[k])
+                    continue;
+                raw = __na_rd32((unsigned long)(actor + srcs[k]));
+                if (raw <= 0) {
+                    *dsts[k] = 0;      /* ready / no cooldown */
+                } else {
+                    u32 sec = (__na_off.HOK_CDScale & 1u)
+                              ? (u32)raw / 1000u : (u32)raw;
+                    *dsts[k] = (sec > 999) ? 999 : (int)sec;
+                }
+            }
+        }
 
         /*   /       (APPENDED,     ):
          * 1) APawn_IsBot    ->   PlayerState/Actor   bIsBot   /     (   )
@@ -2371,6 +2455,9 @@ static void __na_clear(void)
     __na_cur_yaw = 0; __na_cur_pitch = 0; __na_aim_t = 0;
     __na_recoil_en = 0; __na_use_custom = 0; __na_shot_index = 0; __na_firing = 0;
     __na_ray_valid = 0; __na_ray_vis = 0; __na_ray_slot = 0;
+    WRITE_ONCE(__na_drm_vis_valid, 0);
+    WRITE_ONCE(__na_drm_vis_n, 0);
+    memset(__na_drm_vis_px, 0, sizeof(__na_drm_vis_px));
     WRITE_ONCE(__na_aim_active, 0);
     WRITE_ONCE(__na_recoil_active, 0);
     WRITE_ONCE(__na_rate_x, (s32)0);

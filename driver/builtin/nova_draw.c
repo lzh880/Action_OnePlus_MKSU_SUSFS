@@ -2098,13 +2098,10 @@ static void __zq_loot_paint_sub(struct iosys_map *map,
 {
     u32 sub = READ_ONCE(__zq_sub);
     u32 scroll = READ_ONCE(__zq_sub_scroll);
-    u32 fill_on  = __zq_pixel(__ZQ_VV_ON, fourcc);
-    u32 fill_off = __zq_pixel(__ZQ_VV_OFF, fourcc);
     u32 edge     = __zq_pixel(__ZQ_VV_EDGE, fourcc);
     u32 sep      = __zq_pixel(__ZQ_VV_SEP, fourcc);
     u32 bg       = __zq_pixel(__ZQ_VV_BG, fourcc);
     u32 head     = __zq_pixel(__ZQ_VV_HEAD, fourcc);
-    u32 empty    = __zq_pixel(__ZQ_VV_EMPTY, fourcc);
     u32 txt      = __zq_pixel(__ZQ_VV_TXT, fourcc);
     u32 sub_clr  = __zq_pixel(__ZQ_VV_SUB, fourcc);
     u32 r, c, maxs = __zq_sub_max_scroll(sub);
@@ -2297,7 +2294,6 @@ static void __zq_paint_group_sub(struct iosys_map *map,
     u32 bd  = __zq_pixel(__ZQ_VV_EDGE, fourcc);
     u32 sep = __zq_pixel(__ZQ_VV_SEP, fourcc);
     u32 hd  = __zq_pixel(__ZQ_VV_HEAD, fourcc);
-    u32 em  = __zq_pixel(__ZQ_VV_EMPTY, fourcc);
     u32 txt = __zq_pixel(__ZQ_VV_TXT, fourcc);
     u32 sub2 = __zq_pixel(__ZQ_VV_SUB, fourcc);
     u32 val = __zq_pixel(__ZQ_VV_VAL, fourcc);
@@ -2495,7 +2491,7 @@ static void __zq_back_arrows(struct iosys_map *map,
 /* ------------------------------------------------------------------ */
 /* core painter -- process context only (may sleep). fb must be held.  */
 /* ------------------------------------------------------------------ */
-static void __zq_vv_rail(const struct drm_map *map, struct drm_framebuffer *fb,
+static void __zq_vv_rail(struct iosys_map *map, const struct drm_framebuffer *fb,
                          u32 fourcc, u32 active)
 {
     u32 y = __ZQ_GRID_Y, i;
@@ -2571,10 +2567,9 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
     if (READ_ONCE(__zq_menu_open)) {
         u32 page = READ_ONCE(__zq_page) % __ZQ_VTABS;
         u32 scroll = READ_ONCE(__zq_scroll);
-        u32 tabw, t, c, r, rr;
+        u32 c, r, rr;
         /*         : aim   /      1(  ). */
         int gid = __na_game_id ? __na_game_id() : 1;
-        const char *const *tabs = __zq_cur_tabs(gid);
         struct __zq_widget *widgets;
         u32 wn;
         widgets = __zq_cur_widgets(gid, &wn);

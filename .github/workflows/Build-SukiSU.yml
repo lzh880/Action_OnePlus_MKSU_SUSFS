@@ -200,7 +200,7 @@ jobs:
           # Stock PLR110_16.0.5.702 kernel is 6.12.38-android16-5-g844001fb8721-ab14552068-4k
           # (Dec 5 2025); branch HEAD c1102892bf2e is 10 months newer and diverges in
           # gki/aarch64/abi.stg + Makefile OPLUS_FEATURE_CHG_BASIC, causing boot loop.
-          (cd common && git fetch --depth=1 https://github.com/OnePlusOSS/android_kernel_common_oneplus_sm8845.git 844001fb8721 && git checkout -f FETCH_HEAD)
+          (cd common && git fetch --depth=1 origin 844001fb8721c3ee305f17a51628744997f787a0 && git checkout -f FETCH_HEAD)
           echo "[PIN] common/ -> $(cd common && git rev-parse --short HEAD)"
           # Restore exact stock release string: Kleaf sets LOCALVERSION=-o-g<commit> from git HEAD;
           # override scripts/setlocalversion to emit the stock suffix verbatim.
@@ -210,8 +210,6 @@ jobs:
           SLEOF
           chmod +x common/scripts/setlocalversion
           echo "[LOCK] common/scripts/setlocalversion -> -android16-5-g844001fb8721-ab14552068-4k"
-          git add -A
-          git commit -m "Force remove -dirty suffix from kernel version" || echo "No changes to commit (OK)"
 
       # 添加 SukiSU Nova (Ultra 正统续作, 内置 KPM 隐藏驱动能力)
       - name: Add KernelSU-SukiSU Nova

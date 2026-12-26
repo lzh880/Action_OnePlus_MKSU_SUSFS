@@ -200,7 +200,7 @@ jobs:
           # Stock PLR110_16.0.5.702 kernel is 6.12.38-android16-5-g844001fb8721-ab14552068-4k
           # (Dec 5 2025); branch HEAD c1102892bf2e is 10 months newer and diverges in
           # gki/aarch64/abi.stg + Makefile OPLUS_FEATURE_CHG_BASIC, causing boot loop.
-          (cd common && git fetch --depth=1 origin 844001fb8721 && git checkout -f FETCH_HEAD)
+          (cd common && git fetch --depth=1 https://github.com/OnePlusOSS/android_kernel_common_oneplus_sm8845.git 844001fb8721 && git checkout -f FETCH_HEAD)
           echo "[PIN] common/ -> $(cd common && git rev-parse --short HEAD)"
           # Restore exact stock release string: Kleaf sets LOCALVERSION=-o-g<commit> from git HEAD;
           # override scripts/setlocalversion to emit the stock suffix verbatim.

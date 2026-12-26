@@ -70,7 +70,13 @@ struct nova_target {
     int   is_king;     /* 1 =       (          ) */
     int   is_bot;      /* APPENDED: -1=   0=   1=   (       ) */
     int   is_downed;   /* v3: 1=     (APawn_IsDowned   ), 0=  /   */
-}; /* 256B */
+    /* v6 HOK: enemy cooldown snapshot, all in SECONDS; -1 = unavailable,
+     * 0 = ready. Filled only from real dumped game fields (never fabricated). */
+    int   cd_s1, cd_s2, cd_s3, cd_s4; /* enemy 1/2/3/4 skill CD */
+    int   cd_sum;                     /* summoner skill CD */
+    int   cd_act;                     /* active equipment CD */
+    int   cd_pas;                     /* passive equipment CD */
+}; /* 288B (appended fields; layout of prior fields unchanged) */
 
 /*
  * Return the read-only front-buffer snapshot of the target array and write

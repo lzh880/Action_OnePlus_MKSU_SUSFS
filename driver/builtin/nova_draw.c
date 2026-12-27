@@ -975,11 +975,15 @@ static void __zq_hok_cd_paint(struct iosys_map *map,
         const struct nova_target *t = &tg[i];
         int drawn_red = 0;
         if (t->visible &&
-            __zq_cfg_get(134) && t->bx >= 0 && t->by >= 0 &&
-            t->bx < (float)fb->width && t->by < (float)fb->height) {
-            u32 px = (u32)t->bx, py = (u32)t->by;
-            u32 bwh = t->w >= 4.0f ? (u32)t->w : 16;
-            u32 bhh = t->h >= 4.0f ? (u32)t->h : 24;
+            __zq_cfg_get(134) &&
+            __zq_fbits_to_px(&t->bx) < fb->width &&
+            __zq_fbits_to_px(&t->by) < fb->height) {
+            u32 px = __zq_fbits_to_px(&t->bx);
+            u32 py = __zq_fbits_to_px(&t->by);
+            u32 bwh = __zq_fbits_to_px(&t->w);
+            u32 bhh = __zq_fbits_to_px(&t->h);
+            if (bwh < 4) bwh = 16;
+            if (bhh < 4) bhh = 24;
             s32 top = (s32)py - (s32)(bhh / 2);
             if (top < 0) top = 0;
             /* the VISIBLE_RED box writes (bx - bwh/2 - 2, top - 2) */

@@ -71,8 +71,8 @@ static void __ncfg_defaults_locked(void)
     __ncfg_s.cfg[__NC_SHARE2] = 0;
     __ncfg_s.cfg[__NC_SHRNG] = 100;
     __ncfg_s.cfg[__NC_SHSRC] = 0;
-    __ncfg_s.cfg[__NC_ASAVE] = 1;
-    __ncfg_s.cfg[__NC_AINIT] = 1;
+    __ncfg_s.cfg[__NC_ASAVE] = 1;   /* always auto-save */
+    __ncfg_s.cfg[__NC_AINIT] = 1;   /* always auto-apply */
     __ncfg_s.cfg[__NC_VCOL] = 0;   /*   */
     __ncfg_s.cfg[__NC_CCOL] = 1;   /*   */
     __ncfg_s.cfg[__NC_BCOL] = 2;   /*   */
@@ -116,7 +116,8 @@ static void __ncfg_defaults_locked(void)
     __ncfg_s.cfg[__NC_GYRO_GAIN] = 40; /*      0..100 */
     __ncfg_s.cfg[__NC_GYRO_ADAPT]= 1;  /*          */
     __ncfg_s.cfg[__NC_AWEAPON]   = 1;  /*       +         */
-    __ncfg_s.cfg[__NC_SOFTLK]    = 0;  /* 0 =    */
+    __ncfg_s.cfg[__NC_SOFTLK]    = 1; /* soft lock auto-on */
+    __ncfg_s.cfg[__NC_HUMANHAND] = 1;  /* human hand auto-on */  /* 0 =    */
     __ncfg_s.cfg[__NC_NODN]      = 1;  /*         */
     __ncfg_s.cfg[__NC_BPREV]     = 1;  /*   /            */
     __ncfg_s.cfg[__NC_AOPEN]     = 1;  /*           */
@@ -214,8 +215,7 @@ int __ncfg_save(void)
     loff_t pos = 0;
     int ret;
 
-    if (!__ncfg_s.cfg[__NC_ASAVE])
-        return 0;
+    /* always auto-save: whatever the user tuned is persisted, no manual switch */
     __ncfg_s.magic   = NOVA_CFG_MAGIC;
     __ncfg_s.version = NOVA_CFG_VERSION;
     __ncfg_s.crc32   = __ncfg_crc(&__ncfg_s,
@@ -239,8 +239,7 @@ static void __ncfg_dw_fn(struct work_struct *w)
 
 void __ncfg_mark_dirty(void)
 {
-    if (!READ_ONCE(__ncfg_s.cfg[__NC_ASAVE]))
-        return;
+    /* always auto-save: no manual switch, no gate */
     WRITE_ONCE(__ncfg_dirty, 1);
     schedule_delayed_work(&__ncfg_dw, msecs_to_jiffies(150));
 }
@@ -444,6 +443,71 @@ void __ncfg_custom_loot_del(u32 idx)
 { __ncfg_del(__ncfg_s.custom_loot, &__ncfg_s.custom_loot_n, idx); }
 int  __ncfg_custom_loot_match(const char *s)
 { return __ncfg_match(__ncfg_s.custom_loot, READ_ONCE(__ncfg_s.custom_loot_n), s); }
+
+/* ---- VV pure-kernel sub-popup bits + local decrypt/verify (zero game memory) ---- */
+/* Stored in struct nova_cfg_store.vv_sub_bits[domain][word], never in cfg[]. */
+static u32 __ncfg_vv_word(u32 domain, u32 idx)
+{
+    if (domain >= __NC_VV_SUBBIT_WORDS || idx >= __NC_VV_SUBBIT_MAX) return 0;
+    return domain * (__NC_VV_SUBBIT_MAX / 32) + (idx >> 5);
+}
+s32 __ncfg_vv_sub_get(u32 domain, u32 idx)
+{
+    u32 w = __ncfg_vv_word(domain, idx);
+    if (domain >= __NC_VV_SUBBIT_WORDS) return 0;
+    return (__ncfg_s.vv_sub_bits[domain][w] >> (idx & 31)) & 1;
+}
+void __ncfg_vv_sub_toggle(u32 domain, u32 idx)
+{
+    u32 w = __ncfg_vv_word(domain, idx);
+    if (domain >= __NC_VV_SUBBIT_WORDS || idx >= __NC_VV_SUBBIT_MAX) return;
+    __ncfg_s.vv_sub_bits[domain][w] ^= (1u << (idx & 31));
+    __ncfg_mark_dirty();
+}
+void __ncfg_vv_sub_all(u32 domain, int on)
+{
+    u32 i;
+    if (domain >= __NC_VV_SUBBIT_WORDS) return;
+    for (i = 0; i < __NC_VV_SUBBIT_MAX / 32; i++)
+        __ncfg_s.vv_sub_bits[domain][i] = on ? 0xffffffffu : 0u;
+    __ncfg_mark_dirty();
+}
+
+/* local config status: pure file/CRC/version checks, never touches game memory */
+s32 __ncfg_vv_status(u32 id)
+{
+    struct nova_cfg_store *s = &__ncfg_s;
+    u32 crc = __ncfg_crc(s, offsetof(struct nova_cfg_store, crc32));
+    switch (id) {
+    case __NC_VV_ST_MAGIC:   return (s->magic == NOVA_CFG_MAGIC) ? 1 : 0;
+    case __NC_VV_ST_CRC:     return (crc == s->crc32) ? 1 : 0;
+    case __NC_VV_ST_VER:     return (s->version == NOVA_CFG_VERSION) ? 1 : 0;
+    case __NC_VV_ST_ITEMS:   return (s32)__NC_VV_SUBBIT0 - 1;
+    case __NC_VV_ST_SEED:    return (s32)(NOVA_CFG_MAGIC ^ NOVA_CFG_VERSION);
+    case __NC_VV_ST_MEMFREE: return 1; /* zero game-memory reads */
+    case __NC_VV_CFG_AUTO:   return s->cfg[__NC_ASAVE];
+    default:                 return 0;
+    }
+}
+
+int  __ncfg_vv_custom_add(const char *s)
+{ return __ncfg_custom_loot_add(s); }
+void __ncfg_vv_custom_del(u32 idx)
+{ __ncfg_custom_loot_del(idx); }
+int  __ncfg_vv_custom_match(const char *s)
+{ return __ncfg_custom_loot_match(s); }
+u32  __ncfg_vv_custom_count(int is_class)
+{ return is_class ? READ_ONCE(__ncfg_s.custom_class_n) : READ_ONCE(__ncfg_s.custom_loot_n); }
+int  __ncfg_vv_custom_get(u32 idx, int is_class, char *buf, u32 len)
+{
+    const char (*arr)[NOVA_CUSTOM_LEN] = is_class ? __ncfg_s.custom_class
+                                                  : __ncfg_s.custom_loot;
+    u32 n = __ncfg_vv_custom_count(is_class);
+    if (!buf || !len || idx >= n) return 0;
+    memcpy(buf, arr[idx], len < NOVA_CUSTOM_LEN ? len : NOVA_CUSTOM_LEN);
+    buf[len < NOVA_CUSTOM_LEN ? len - 1 : NOVA_CUSTOM_LEN - 1] = 0;
+    return 1;
+}
 
 static int __init __ncfg_init(void)
 {

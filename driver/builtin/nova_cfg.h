@@ -25,7 +25,7 @@ typedef int32_t  s32;
 #define NOVA_CFG_VERSION 7u     /* v7: VV 9-rail + pure-kernel sub-bitfields */
 #define NOVA_CFG_PATH    "/data/local/tmp/nova_cfg.bin"
 
-#define NOVA_CFG_N        330    /*     /   cfg id 0..329 */
+#define NOVA_CFG_N        331    /*     /   cfg id 0..330 */
 #define NOVA_CUSTOM_N     24     /*        /         24   */
 #define NOVA_CUSTOM_LEN   24     /*    ASCII          */
 #define NOVA_PALETTE_N    10     /*          */

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* VV-style custom loot / custom lock lists: read from /data/adb/*.txt at runtime.
+/* VV-style custom loot / custom lock lists: read from /data/adb text files at runtime.
  * Pure local file IO, zero game-memory decrypt. Each line = one class name;
  * enabled state stored in cfg_store.vv_custom_bits / vv_lock_bits. */
 #ifndef NOVA_VV_CUSTOM_H

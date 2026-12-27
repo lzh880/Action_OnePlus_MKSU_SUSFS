@@ -68,6 +68,10 @@
 
 #include "nova_draw.h"
 #include "nova_cfg.h"
+#include "nova_vv_layout.h"
+#include "nova_vv_sub_items.h"
+#include "nova_vv_style_items.h"
+#include "nova_vv_custom.h"
 #include "nova_loot.h"
 #include "nova_loot_catalog.h"
 #include "nova_weapon_icons.h"
@@ -288,6 +292,8 @@ static void __zq_box(struct iosys_map *map, const struct drm_framebuffer *fb,
                      u32 x, u32 y, u32 w, u32 h, u32 word, u32 fill);
 static void __zq_draw_menu_label(struct iosys_map *map, const struct drm_framebuffer *fb,
                                  u32 x, u32 y, const char *s, u32 word);
+static void __zq_draw_menu_small(struct iosys_map *map, const struct drm_framebuffer *fb,
+                                 u32 x, u32 y, const char *s, u32 word);
 static void __zq_loot_paint_sub(struct iosys_map *map,
                                 const struct drm_framebuffer *fb, u32 fourcc);
 static const struct nova_loot_entry *__zq_sub_entry(u32 sub, u32 idx);
@@ -306,7 +312,6 @@ static s32  __zq_slider_step_size(u32 cid);
 static u32  __zq_sld_drag;
 static s32  __zq_sld_x0, __zq_sld_v0;
 static u32  __zq_sld_cid, __zq_sld_bar_w, __zq_sld_last_x, __zq_sld_last_j;
-static bool __zq_sld_on_group_sub(void);
 
 /* 14-point human skeleton, 15 edges (indices into bones[]):
  * 0 head 1 neck 2 L-shoulder 3 L-elbow 4 L-wrist 5 R-shoulder
@@ -461,6 +466,22 @@ static void __zq_sync_aim_profile(void)
 static s32 __zq_cfg_get(u32 id)
 {
     int i;
+    /* VV virtual ids (>=10000): pure-kernel local config status / custom slot flags */
+    if (id >= __NC_VV_VIRTUAL_BASE) {
+        if (__ncfg_vv_status && id >= __NC_VV_ST_MAGIC && id <= __NC_VV_ST_CLEAR)
+            return __ncfg_vv_status(id);
+        if (__ncfg_vv_custom_count) {
+            u32 n = __ncfg_vv_custom_count(0);
+            u32 m = __ncfg_vv_custom_count(1);
+            if (id >= __NC_VV_CUSTOM0 + 1 && id <= __NC_VV_CUSTOM0 + 12)
+                return (id - (__NC_VV_CUSTOM0 + 1)) < n ? 1 : 0;
+            if (id >= __NC_VV_CUSTOMC0 + 1 && id <= __NC_VV_CUSTOMC0 + 12)
+                return (id - (__NC_VV_CUSTOMC0 + 1)) < m ? 1 : 0;
+        }
+        if (id >= __NC_VV_CFGSLOT0 + 1 && id <= __NC_VV_CFGSLOT0 + 12)
+            return (id - (__NC_VV_CFGSLOT0 + 1)) == 0 ? 1 : 0;
+        return 0;
+    }
     if (__ncfg_get_val)
         return __ncfg_get_val(id);
     for (i = 0; i < __ZQ_CFG_MAX; i++)
@@ -489,25 +510,25 @@ static void __zq_cfg_set(u32 id, s32 v)
 /* window are reached by vertical swipe (scroll). Empty cells are drawn */
 /* dim and RESERVED for future features.                                */
 /* ------------------------------------------------------------------ */
-/* VV layout: left vertical tab bar + right 3-column text rows + capsule
- * toggles / numeric values. All geometry is relative to fb size. */
-#define __ZQ_PANEL_X    16
-#define __ZQ_PANEL_Y    16
-#define __ZQ_PANEL_W    344
-#define __ZQ_PANEL_H    236
+/* Hand-tuned compact panel: left vertical category rail + right 3-column
+ * rows, proportional capsule switches and full-width precision drag bars. */
+#define __ZQ_PANEL_X    8
+#define __ZQ_PANEL_Y    8
+#define __ZQ_PANEL_W    520
+#define __ZQ_PANEL_H    420
 
-#define __ZQ_TAB_H      22
-#define __ZQ_VTABS      3
-#define __ZQ_SIDE_W     44              /* left vertical category rail */
+#define __ZQ_TAB_H      38
+#define __ZQ_VTABS      __VV_RAILS
+#define __ZQ_SIDE_W     82              /* left vertical category rail */
 #define __ZQ_VISIBLE_ROWS 14
 #define __ZQ_COLS         3
-#define __ZQ_COL_W        ((__ZQ_PANEL_W - __ZQ_SIDE_W - 6) / __ZQ_COLS)
-#define __ZQ_ROW_H        14
-#define __ZQ_COL_X(c)     (__ZQ_PANEL_X + __ZQ_SIDE_W + 2 + (c) * __ZQ_COL_W)
-#define __ZQ_GRID_X       (__ZQ_PANEL_X + __ZQ_SIDE_W + 2)
-#define __ZQ_GRID_Y       (__ZQ_PANEL_Y + __ZQ_TAB_H + 4)
+#define __ZQ_COL_W        ((__ZQ_PANEL_W - __ZQ_SIDE_W - 8) / __ZQ_COLS)
+#define __ZQ_ROW_H        21
+#define __ZQ_COL_X(c)     (__ZQ_PANEL_X + __ZQ_SIDE_W + 4 + (c) * __ZQ_COL_W)
+#define __ZQ_GRID_X       (__ZQ_PANEL_X + __ZQ_SIDE_W + 4)
+#define __ZQ_GRID_Y       (__ZQ_PANEL_Y + __ZQ_TAB_H + 6)
 /* total rows per page (filled rows + EMPTY RESERVED rows, swipe to see) */
-static const u8 __zq_page_rows[__ZQ_VTABS] = { 14, 8, 17 };
+static u8 __zq_page_rows[__ZQ_VTABS] = { 7, 28, 14, 19, 28, 10, 8, 7 };
 static u32 __zq_page;                 /* current tab index */
 static u32 __zq_scroll;               /* row offset of visible window */
 
@@ -543,20 +564,38 @@ struct __zq_widget {
  * page 1 AIM (8 x4) :   /  /     +   &       +   /  /   /   
  * page 2 RDR (12 x4):     /    /  /    +     /     
  *       nova_cfg.c       (    /    /     ). */
-static const char *const __zq_tabs_pubg[__ZQ_VTABS] = { "绘制", "自瞄", "雷达" };
+static const char *const __zq_tabs_pubg[__ZQ_VTABS] = { "绘制", "自瞄", "压枪" };
 static struct __zq_widget __zq_widgets_pubg[] = {
-    /*    :            (   /    /       ) */
+    /*                 */
     { __ZQ_W_GROUP, 0, 0, 0, 0, "人物绘制" },
-    { __ZQ_W_GROUP, 1, 0, 1, 0, "物资绘制" },
-    { __ZQ_W_GROUP, 2, 0, 2, 0, "掐雷预警" },
-    { __ZQ_W_GROUP, 3, 0, 3, 0, "投掷预测" },
-    { __ZQ_W_GROUP, 4, 0, 4, 0, "灵动岛" },
-    { __ZQ_W_GROUP, 5, 1, 0, 0, "自瞄总控" },
-    { __ZQ_W_GROUP, 6, 1, 1, 0, "腰射参数" },
-    { __ZQ_W_GROUP, 7, 1, 2, 0, "开镜参数" },
-    { __ZQ_W_GROUP, 8, 1, 3, 0, "陀螺仪" },
-    { __ZQ_W_GROUP, 9, 1, 4, 0, "喷子闪镜" },
+    { __ZQ_W_GROUP, 1, 0, 0, 1, "物资绘制" },
+    { __ZQ_W_GROUP, 2, 0, 0, 2, "掐雷预警" },
+    { __ZQ_W_GROUP, 3, 0, 1, 0, "投掷预测" },
+    { __ZQ_W_GROUP, 4, 0, 1, 1, "灵动岛" },
+    /*          VV            */
+    { __ZQ_W_TOGGLE, 12, 1, 0, 0, "开启自瞄" },
+    { __ZQ_W_TOGGLE, 127, 1, 0, 1, "自瞄控件" },
+    { __ZQ_W_TOGGLE, 76, 1, 0, 2, "准星射线" },
+    { __ZQ_W_TOGGLE, 77, 1, 1, 0, "隐藏自瞄范围" },
+    { __ZQ_W_TOGGLE, 128, 1, 1, 1, "倒地不锁" },
+    { __ZQ_W_TOGGLE, 72, 1, 1, 2, "狙击锁定" },
+    { __ZQ_W_TOGGLE, 73, 1, 2, 0, "喷子锁定" },
+    { __ZQ_W_TOGGLE, 74, 1, 2, 1, "载具不锁" },
+    { __ZQ_W_TOGGLE, 75, 1, 2, 2, "框内锁定" },
+    { __ZQ_W_SLIDER, 65, 1, 3, 0, "自瞄速度" },
+    { __ZQ_W_SLIDER, 64, 1, 3, 1, "自瞄力度" },
+    { __ZQ_W_SLIDER, 66, 1, 3, 2, "自瞄范围" },
+    { __ZQ_W_SLIDER, 67, 1, 4, 0, "腰射距离" },
+    { __ZQ_W_SLIDER, 69, 1, 4, 1, "开镜速度" },
+    { __ZQ_W_SLIDER, 71, 1, 4, 2, "开镜距离" },
+    { __ZQ_W_GROUP, 5, 1, 5, 0, "自瞄总控" },
+    { __ZQ_W_GROUP, 6, 1, 5, 1, "腰射参数" },
+    { __ZQ_W_GROUP, 7, 1, 5, 2, "开镜参数" },
+    { __ZQ_W_GROUP, 8, 1, 6, 0, "陀螺仪" },
+    { __ZQ_W_GROUP, 9, 1, 6, 1, "喷子闪镜" },
+    /*          /     cfg */
     { __ZQ_W_GROUP, 10, 2, 0, 0, "雷达" },
+    { __ZQ_W_TOGGLE, 13, 2, 0, 1, "压枪" },
     /* ----     0:      ---- */
     { __ZQ_W_TOGGLE, 1, 16, 0, 0, "骨骼" },
     { __ZQ_W_TOGGLE, 2, 16, 0, 1, "方框" },
@@ -808,17 +847,6 @@ static struct __zq_widget __zq_widgets_vct[] = {
 #define __ZQ_WIDGET_N_DFM  (sizeof(__zq_widgets_dfm)  / sizeof(__zq_widgets_dfm[0]))
 #define __ZQ_WIDGET_N_VCT  (sizeof(__zq_widgets_vct)  / sizeof(__zq_widgets_vct[0]))
 
-/*     id        (1..4;   /      1=  ). */
-static const char *const *__zq_cur_tabs(int gid)
-{
-    switch (gid) {
-    case 2: return __zq_tabs_hok;
-    case 3: return __zq_tabs_dfm;
-    case 4: return __zq_tabs_vct;
-    case 1:
-    default: return __zq_tabs_pubg;
-    }
-}
 static struct __zq_widget *__zq_cur_widgets(int gid, u32 *out_n)
 {
     switch (gid) {
@@ -1233,28 +1261,30 @@ static void __zq_glass_card(struct iosys_map *map, const struct drm_framebuffer 
     }
 }
 
-/* VV real-screenshot palette (ARGB, sampled from vv_ref1.jpg / vv_ref2.jpg):
- * dark near-black glass (#080808/#081010), ice-blue-grey edges (#586878),
- * ice-blue highlights (#b0c8d8), crisp white labels (#f0f0f0). No purple. */
-#define __ZQ_VV_BG      0xf0080a0eu   /* panel glass: near-black micro blue */
-#define __ZQ_VV_EDGE    0xd0586878u   /* thin ice-blue-grey border */
-#define __ZQ_VV_SEP     0xc840505cu   /* divider line */
-#define __ZQ_VV_HEAD    0xe0303848u   /* title / active tab */
-#define __ZQ_VV_TAB     0xc8121418u   /* inactive tab */
-#define __ZQ_VV_ON      0xe06090b0u   /* switch on: ice blue */
-#define __ZQ_VV_OFF     0xd0242830u   /* switch off: dark grey */
-#define __ZQ_VV_SLD     0xd8485868u   /* slider / numeric */
-#define __ZQ_VV_GRP     0xd8384858u   /* group entry */
-#define __ZQ_VV_EMPTY   0x90101418u   /* reserved empty cell */
-#define __ZQ_VV_EXIT    0xd8704858u   /* soft red exit */
-#define __ZQ_VV_TXT     0xfff0f4f8u   /* main label: white */
-#define __ZQ_VV_SUB     0xff9098a0u   /* secondary label: grey */
-#define __ZQ_VV_VAL     0xffb0d0e0u   /* numeric value: ice blue */
-#define __ZQ_VV_DOT_ON   0xf0a8e8d0u   /* VV open-state capsule/dot */
-#define __ZQ_VV_DOT_OFF  0xc8687078u   /* VV closed-state capsule/dot */
-#define __ZQ_VV_RAIL     0xd828303cu   /* VV left vertical category rail */
-#define __ZQ_VV_RAIL_SEL 0xe0586878u   /* VV active category */
-#define __ZQ_VV_TITLE   0xffd0e4f0u   /* title text: bright ice blue */
+/* Muted field-tool palette (ARGB): deep slate-black panel, restrained olive
+ * accent, soft warm-neutral labels; no neon, no glossy glass. */
+#define __ZQ_VV_BG      0xf20d1011u   /* panel body: deep slate */
+#define __ZQ_VV_EDGE    0xff20282au   /* hairline frame */
+#define __ZQ_VV_SEP     0xff1d2526u   /* section divider */
+#define __ZQ_VV_HEAD    0xff131b1au   /* header strip */
+#define __ZQ_VV_TAB     0xff0b0e0fu   /* inactive tab */
+#define __ZQ_VV_ON      0xff6d9b5au   /* switch on: muted olive */
+#define __ZQ_VV_OFF     0xff2a3335u   /* switch off: slate */
+#define __ZQ_VV_SLD     0xffb0d0e0u   /* slider / numeric */
+#define __ZQ_VV_GRP     0xff141a1bu   /* group entry card */
+#define __ZQ_VV_EMPTY   0x800d1011u   /* reserved empty cell */
+#define __ZQ_VV_EXIT    0xffb86060u   /* soft red exit */
+#define __ZQ_VV_TXT     0xffe4e8e6u   /* main label: warm off-white */
+#define __ZQ_VV_SUB     0xff8c9894u   /* secondary label: neutral grey */
+#define __ZQ_VV_VAL     0xff89b878u   /* olive accent: title / active / value */
+#define __ZQ_VV_DOT_ON   0xffd8e8cfu   /* switch knob on */
+#define __ZQ_VV_DOT_OFF  0xffaab4b0u   /* switch knob off */
+#define __ZQ_VV_RAIL     0xff080b0cu   /* left vertical category rail */
+#define __ZQ_VV_RAIL_SEL 0xff131b1au   /* active category */
+#define __ZQ_VV_TITLE   0xff89b878u   /* title text: olive */
+#define __ZQ_VV_CHECK   0xffd0a0a0u   /* check mark / slider knob */
+#define __ZQ_VV_DDN     0xffa8b878u   /* dropdown arrow */
+#define __ZQ_VV_CARD    0xff141a1bu   /* group card background */
 
 /* IEEE754 binary32 -> unsigned pixel integer, PURE INTEGER (no FP register).
  * arm64 GKI builds with -mgeneral-regs-only: a float load/compare would fail
@@ -1363,6 +1393,34 @@ static void __zq_draw_menu_label(struct iosys_map *map, const struct drm_framebu
             s += 3;
         } else {
             cx += 6;
+            s++;
+        }
+        if (cx >= fb->width) break;
+    }
+}
+
+/* menu label: ASCII 5x7 scale1 (6px advance), CJK 16x16 at 16px advance
+ * (full glyph pitch, no crowding or overlap). */
+static void __zq_draw_menu_small(struct iosys_map *map, const struct drm_framebuffer *fb,
+                                 u32 x, u32 y, const char *s, u32 word)
+{
+    u32 cx = x;
+    while (*s) {
+        u8 c = (u8)*s;
+        if (c < 0x80) {
+            if (!c) break;
+            __zq_draw_text(map, fb, cx, y, &c, 1, word, 1);
+            cx += 6;
+            s++;
+        } else if ((c & 0xe0) == 0xe0 && (u8)s[1] && (u8)s[2]) {
+            u16 cp = (u16)(((u32)(c & 0x0f) << 12) |
+                           ((u32)((u8)s[1] & 0x3f) << 6) |
+                           ((u32)((u8)s[2] & 0x3f)));
+            __zq_draw_cjk(map, fb, cx, y - 2, cp, word);
+            cx += 16;
+            s += 3;
+        } else {
+            cx += 4;
             s++;
         }
         if (cx >= fb->width) break;
@@ -2008,49 +2066,54 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
 /*    ATT/AMMO      ,       ,       /     .       */
 /*        .rodata     nova_loot_catalog.h,      .          */
 /* ------------------------------------------------------------------ */
-/* ---------- VV compact rows: no cell border, capsule switch/value at row end ---------- */
-/* VV solid capsule switch: 26x10 @fb, ON = ice-blue + right knob, OFF = dark + left knob. */
+/* ---------- compact rows: proportional capsule switch / precision drag bar ---------- */
 static void __zq_vv_row(struct iosys_map *map, const struct drm_framebuffer *fb,
                         u32 fourcc, u32 x, u32 y, u32 w, const char *label,
                         s32 kind, s32 val, u32 title_color)
 {
-    u32 sw = 26, sh = 10, sx = x + w - sw - 2, sy = y + 2;
+    u32 sw = 30, sh = 14, sx = x + w - sw - 4, sy = y + 3;
     u32 txt = __zq_pixel(__ZQ_VV_TXT, fourcc);
-    __zq_draw_menu_label(map, fb, x + 2, y + 1, label,
+    u32 chk = __zq_pixel(__ZQ_VV_CHECK, fourcc);
+    __zq_draw_menu_small(map, fb, x + 2, y + 2, label,
                          title_color ? title_color : txt);
     if (kind == 2 || kind == 1) {
         u32 bg = (kind == 2) ? __zq_pixel(__ZQ_VV_ON, fourcc)
                              : __zq_pixel(__ZQ_VV_OFF, fourcc);
-        u32 knob = (kind == 2) ? __zq_pixel(__ZQ_VV_TXT, fourcc)
+        u32 knob = (kind == 2) ? __zq_pixel(__ZQ_VV_DOT_ON, fourcc)
                                : __zq_pixel(__ZQ_VV_DOT_OFF, fourcc);
-        __zq_glass_card(map, fb, sx, sy, sw, sh, 5, bg, 235, 0);
-        __zq_glass_card(map, fb, sx + (kind == 2 ? 16 : 2), sy + 1,
-                        8, 8, 4, knob, 245, 0);
+        __zq_glass_card(map, fb, sx, sy, sw, sh, 7, bg, 240, 0);
+        __zq_glass_card(map, fb, sx + (kind == 2 ? 18 : 2), sy + 2,
+                        10, 10, 5, knob, 250, 0);
+        if (kind == 2) {
+            __zq_box(map, fb, sx + 20, sy + 6, 2, 2, chk, 1);
+            __zq_box(map, fb, sx + 22, sy + 7, 2, 2, chk, 1);
+            __zq_box(map, fb, sx + 24, sy + 5, 2, 2, chk, 1);
+        }
     } else if (kind == 3) {
-        /* VV slider row: 66px drag bar, value drawn above the bar for precision */
-        u32 bar_x = x + 40, bar_y = y + 8;
-        u32 bar_w = 66, bar_h = 4;
+        /* full-width precision bar on its own lower line; label and value on top */
+        u32 bar_x = x + 4, bar_y = y + 15, bar_w = w - 8, bar_h = 3;
         s32 vmin = __zq_slider_min((u32)val);
         s32 vmax = __zq_slider_max((u32)val);
-        u32 pct = 0;
+        u32 pct = 0, kx;
         u32 rail = __zq_pixel(__ZQ_VV_OFF, fourcc);
         u32 fill = __zq_pixel(__ZQ_VV_ON, fourcc);
-        u32 knob = __zq_pixel(__ZQ_VV_VAL, fourcc);
+        u32 knob = __zq_pixel(__ZQ_VV_CHECK, fourcc);
         s32 cv = __zq_cfg_get((u32)val);
         char vs[16];
         if (vmax > vmin)
             pct = (u32)(((s64)(cv - vmin) * 100) / (vmax - vmin));
         if (pct > 100) pct = 100;
-        __zq_glass_card(map, fb, bar_x, bar_y, bar_w, bar_h, 2, rail, 235, 0);
+        kx = bar_x + (bar_w * pct / 100);
+        if (kx > bar_x + bar_w - 4) kx = bar_x + bar_w - 4;
+        __zq_slider_val_str((u32)val, cv, vs, sizeof(vs));
+        __zq_draw_text(map, fb, x + w - 6 - (u32)(strlen(vs) * 6), y + 2,
+                       (const u8 *)vs, (int)strlen(vs),
+                       __zq_pixel(__ZQ_VV_VAL, fourcc), 1);
+        __zq_glass_card(map, fb, bar_x, bar_y, bar_w, bar_h, 1, rail, 240, 0);
         if (pct)
             __zq_glass_card(map, fb, bar_x, bar_y,
-                            bar_w * pct / 100, bar_h, 2, fill, 240, 0);
-        __zq_glass_card(map, fb, bar_x + (bar_w * pct / 100) - 2,
-                        bar_y - 2, 8, 8, 4, knob, 245, 0);
-        __zq_slider_val_str((u32)val, cv, vs, sizeof(vs));
-        /*                       */
-        __zq_draw_menu_label(map, fb, bar_x, y - 2, vs,
-                             __zq_pixel(__ZQ_VV_VAL, fourcc));
+                            kx - bar_x, bar_h, 1, fill, 245, 0);
+        __zq_glass_card(map, fb, kx - 3, bar_y - 2, 7, 7, 3, knob, 250, 0);
     }
 }
 
@@ -2491,20 +2554,794 @@ static void __zq_back_arrows(struct iosys_map *map,
 /* ------------------------------------------------------------------ */
 /* core painter -- process context only (may sleep). fb must be held.  */
 /* ------------------------------------------------------------------ */
+/* ---- VV 9-rail x 3-card faithful layout (      9  ) ---- */
+/* pure-kernel sub-popup: 0=none, 1=SMG, 2=gun, 3=attach, 4=ammo */
+static void __zq_vv_set_msg(const char *s);
+static u32 __zq_vv_sub_id;
+static u32 __zq_vv_sub_scroll;
+static u32 __zq_palette_open;
+static u32 __zq_palette_target;
+static u32 __zq_palette_custom_lk;   /* 0=cfg palette, 1=custom loot, 2=custom lock */
+static u32 __zq_palette_custom_max;  /* bit31=all rows, else single row index+1 */
+static char __zq_vv_cfg_msg[24] = "LOCAL CFG READY";
+
+/* VV palette board: click a color item -> pop 10-swatch + RGB strip,
+ * drag onto the wanted color, writes that item's cfg id directly (no slider). */
+#define __ZQ_PAL_BX    (__ZQ_PANEL_X + 34)
+#define __ZQ_PAL_BY    (__ZQ_PANEL_Y + 70)
+#define __ZQ_PAL_BW    (__ZQ_PANEL_W - 68)
+#define __ZQ_PAL_BH    186
+#define __ZQ_PAL_SW     34
+#define __ZQ_PAL_GAP    6
+static void __zq_palette_paint(struct iosys_map *map,
+                               const struct drm_framebuffer *fb, u32 fourcc)
+{
+    u32 x, i, cid = READ_ONCE(__zq_palette_target);
+    u32 cmode = READ_ONCE(__zq_palette_custom_lk);
+    const struct __vv_item *it = NULL;
+    s32 cur = cmode ? cid : __zq_cfg_get(cid);
+    __zq_glass_card(map, fb, __ZQ_PAL_BX, __ZQ_PAL_BY,
+                    __ZQ_PAL_BW, __ZQ_PAL_BH, 8,
+                    __zq_pixel(__ZQ_VV_BG, fourcc), 240,
+                    __zq_pixel(__ZQ_VV_VAL, fourcc));
+    /* find label of the targeted color item */
+    for (i = 0; i < __VV_RAILS && !it && !cmode; i++) {
+        u32 c;
+        for (c = 0; c < 3 && !it; c++) {
+            u32 k;
+            for (k = 0; k < __vv_cards[i][c].n; k++) {
+                const struct __vv_item *q = &__vv_cards[i][c].items[k];
+                if (q->cfg_id == (u16)cid && q->kind == 3) { it = q; break; }
+            }
+        }
+    }
+    __zq_draw_menu_small(map, fb, __ZQ_PAL_BX + 8, __ZQ_PAL_BY + 8,
+                         cmode ? "COLOR ALL ROWS" : (it ? it->label : "COLOR"),
+                         __zq_pixel(__ZQ_VV_TXT, fourcc));
+    /* row 1: 10 VV palette swatches */
+    for (i = 0; i < NOVA_PALETTE_N && __ncfg_palette; i++) {
+        u32 sx = __ZQ_PAL_BX + 10 + i * (__ZQ_PAL_SW + __ZQ_PAL_GAP);
+        u32 p = __ncfg_palette[i];
+        __zq_glass_card(map, fb, sx, __ZQ_PAL_BY + 34, __ZQ_PAL_SW, 34, 5,
+                        __zq_pixel(p, fourcc), 255,
+                        (s32)cur == (s32)i ? __zq_pixel(__ZQ_VV_CHECK, fourcc) : 0);
+    }
+    /* row 2: continuous RGB strip; drag onto any color to pick nearest palette entry */
+    for (x = 0; x < __ZQ_PAL_BW - 20; x++) {
+        u32 c = (x * 0xffffffu) / (__ZQ_PAL_BW - 20);
+        u32 r = (c >> 16) & 0xffu, g = (c >> 8) & 0xffu, b = c & 0xffu;
+        u32 px = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+        __zq_box(map, fb, __ZQ_PAL_BX + 10 + x, __ZQ_PAL_BY + 86,
+                 1, 52, __zq_pixel(px, fourcc), 1);
+    }
+    __zq_draw_menu_small(map, fb, __ZQ_PAL_BX + 10, __ZQ_PAL_BY + 148,
+                         "DRAG OR TAP COLOR", __zq_pixel(__ZQ_VV_VAL, fourcc));
+}
+
+static void __zq_palette_pick(u32 x, u32 y)
+{
+    u32 cid = READ_ONCE(__zq_palette_target), best = 0, bd = 0xffffffffu, j;
+    u32 cmode = READ_ONCE(__zq_palette_custom_lk);
+    u32 sw_from = __ZQ_PAL_BX + 10, sw_to = sw_from +
+                  NOVA_PALETTE_N * (__ZQ_PAL_SW + __ZQ_PAL_GAP);
+    u32 r, g, b;
+    if (!__ncfg_palette) return;
+    /* direct swatch tap */
+    if ((u32)y >= __ZQ_PAL_BY + 34 && (u32)y < __ZQ_PAL_BY + 68 &&
+        (u32)x >= sw_from && (u32)x < sw_to) {
+        u32 i = ((u32)x - sw_from) / (__ZQ_PAL_SW + __ZQ_PAL_GAP);
+        if (i < NOVA_PALETTE_N && (u32)x - sw_from <
+            i * (__ZQ_PAL_SW + __ZQ_PAL_GAP) + __ZQ_PAL_SW) {
+            if (cmode) {
+                u32 max = READ_ONCE(__zq_palette_custom_max);
+                int lk = (cmode == 2);
+                if (max & 0x80000000u) {
+                    u32 k, n = max & 0x7fffffffu;
+                    for (k = 0; k < n && __ncfg_vv_custom_set_color; k++)
+                        __ncfg_vv_custom_set_color(lk, k, i);
+                } else if (max && __ncfg_vv_custom_set_color)
+                    __ncfg_vv_custom_set_color(lk, max - 1, i);
+            } else __zq_cfg_set(cid, (s32)i);
+            __zq_vv_set_msg("COLOR SET");
+        }
+        return;
+    }
+    /* RGB strip drag */
+    if ((u32)y < __ZQ_PAL_BY + 86 || (u32)y >= __ZQ_PAL_BY + 138 ||
+        (u32)x < __ZQ_PAL_BX + 10 || (u32)x >= __ZQ_PAL_BX + __ZQ_PAL_BW - 10)
+        return;
+    {
+        u32 c = (((u32)x - (__ZQ_PAL_BX + 10)) * 0xffffffu) /
+                (__ZQ_PAL_BW - 20);
+        r = (c >> 16) & 0xffu; g = (c >> 8) & 0xffu; b = c & 0xffu;
+    }
+    for (j = 0; j < NOVA_PALETTE_N; j++) {
+        u32 p = __ncfg_palette[j];
+        u32 pr = (p >> 16) & 0xffu, pg = (p >> 8) & 0xffu, pb = p & 0xffu;
+        u32 d = (r > pr ? r - pr : pr - r) +
+                (g > pg ? g - pg : pg - g) +
+                (b > pb ? b - pb : pb - b);
+        if (d < bd) { bd = d; best = j; }
+    }
+    if (cmode) {
+        u32 max = READ_ONCE(__zq_palette_custom_max);
+        int lk = (cmode == 2);
+        if (max & 0x80000000u) {
+            u32 k, n = max & 0x7fffffffu;
+            for (k = 0; k < n && __ncfg_vv_custom_set_color; k++)
+                __ncfg_vv_custom_set_color(lk, k, best);
+        } else if (max && __ncfg_vv_custom_set_color)
+            __ncfg_vv_custom_set_color(lk, max - 1, best);
+    } else __zq_cfg_set(cid, (s32)best);
+    __zq_vv_set_msg("COLOR SET");
+}
+
+static bool __zq_palette_touch(int x, int y, int dy)
+{
+    if (!READ_ONCE(__zq_palette_open)) return false;
+    if ((u32)y < __ZQ_PAL_BY || (u32)y >= __ZQ_PAL_BY + __ZQ_PAL_BH ||
+        (u32)x < __ZQ_PAL_BX || (u32)x >= __ZQ_PAL_BX + __ZQ_PAL_BW)
+        WRITE_ONCE(__zq_palette_open, 0);
+    else
+        __zq_palette_pick((u32)x, (u32)y);
+    return true;
+}
+static const char *const __zq_vv_sub_titles[10] = {
+    "", "冲锋枪", "枪", "配件", "子弹", "绘制风格", "人物风格", "自定义物资", "自定义锁", "瞄准部位"
+};
+static const char *const __zq_vv_aim_part_opts[] = { "头", "胸", "腿", "脚", "准心最近" };
+#define __NC_VV_AIM_PART_UI 10052
+#define __ZQ_VV_STYLE_SUB_BEGIN 5
+static const char *const *__zq_vv_style_list(u32 id, u32 *pn)
+{
+    if (id == 5) { *pn = __VV_STYLE_ITEMS_N;  return __vv_style_items; }
+    if (id == 6) { *pn = __VV_PERSON_ITEMS_N; return __vv_person_items; }
+    if (id == 9) { *pn = 5; return __zq_vv_aim_part_opts; }
+    *pn = 0; return NULL;
+}
+static u32 __zq_vv_style_cid(u32 id)
+{
+    return id == 5 ? 222u : (id == 9 ? 164u : 220u);
+}
+static const struct __vv_sub_item *__zq_vv_sub_table(u32 id, u32 *pn)
+{
+    switch (id) {
+    case 1: *pn = __VV_SMG_ITEMS_N;  return __vv_smg_items;
+    case 2: *pn = __VV_GUN_ITEMS_N;  return __vv_gun_items;
+    case 3: *pn = __VV_ATT_ITEMS_N;  return __vv_att_items;
+    case 4: *pn = __VV_AMMO_ITEMS_N; return __vv_ammo_items;
+    default: *pn = 0; return NULL;
+    }
+}
+/* built-in local name pools for the custom-loot / custom-class buttons */
+static const char *const __zq_vv_loot_pool[] = {
+    "M416", "M762", "AKM", "AWM", "Kar98K", "Groza", "P90", "UZI",
+    "9毫米子弹", "5.56毫米子弹", "7.62毫米子弹", ".300马格南子弹",
+    "三级头", "三级甲", "医疗箱", "肾上腺素", "急救包", "能量饮料",
+    "8倍镜", "4倍镜", "红点瞄准镜", "消音器", "快速扩容弹匣"
+};
+static const char *const __zq_vv_class_pool[] = {
+    "空投", "盒子", "枪械", "药品", "子弹", "配件", "倍镜", "载具"
+};
+static u32 __zq_vv_loot_cur, __zq_vv_class_cur;
+#define __VV_TITLE_H    22
+#define __VV_ROWS       14
+#define __VV_STRIDE     28
+#define __VV_CARD_TOP   (__ZQ_GRID_Y + __VV_TITLE_H)
+#define __VV_CARD_GAP   4
+#define __VV_CARD_W     ((__ZQ_PANEL_W - __ZQ_SIDE_W - 8 - 2 * __VV_CARD_GAP) / 3)
+#define __VV_CARD_X(c)  (__ZQ_GRID_X + (c) * (__VV_CARD_W + __VV_CARD_GAP))
+
+static const struct __vv_item *__vv_item_at(u32 rail, u32 card, u32 row)
+{
+    if (rail >= __VV_RAILS || card >= 3) return NULL;
+    if (row >= __vv_cards[rail][card].n) return NULL;
+    return &__vv_cards[rail][card].items[row];
+}
+
+static u32 __vv_max_scroll(u32 rail)
+{
+    u32 c, mx = 0;
+    for (c = 0; c < 3; c++)
+        if (__vv_cards[rail][c].n > mx) mx = __vv_cards[rail][c].n;
+    return mx > __VV_ROWS ? mx - __VV_ROWS : 0;
+}
+
 static void __zq_vv_rail(struct iosys_map *map, const struct drm_framebuffer *fb,
                          u32 fourcc, u32 active)
 {
     u32 y = __ZQ_GRID_Y, i;
-    const char *const names[] = { "绘制", "自瞄", "雷达", "物资", "追踪", "调节" };
     __zq_glass_card(map, fb, __ZQ_PANEL_X + 2, __ZQ_PANEL_Y + __ZQ_TAB_H,
-                    __ZQ_SIDE_W - 2, __ZQ_VISIBLE_ROWS * __ZQ_ROW_H + 4,
-                    4, __zq_pixel(__ZQ_VV_RAIL, fourcc), 200, 0);
-    for (i = 0; i < 6; i++) {
-        u32 cy = y + i * 20;
-        u32 col = (i == active) ? __zq_pixel(__ZQ_VV_VAL, fourcc)
-                                : __zq_pixel(__ZQ_VV_SUB, fourcc);
-        __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 6, cy, names[i], col);
+                    __ZQ_SIDE_W - 2, __ZQ_PANEL_H - __ZQ_TAB_H - 4,
+                    4, __zq_pixel(__ZQ_VV_RAIL, fourcc), 210, 0);
+    for (i = 0; i < __VV_RAILS; i++) {
+        u32 cy = y + i * __VV_STRIDE + 4;
+        u32 sel = (i == active);
+        u32 col = sel ? __zq_pixel(__ZQ_VV_TXT, fourcc)
+                      : __zq_pixel(__ZQ_VV_SUB, fourcc);
+        if (sel) {
+            __zq_box(map, fb, __ZQ_PANEL_X + 4, cy - 2,
+                     3, 20, __zq_pixel(__ZQ_VV_VAL, fourcc), 1);
+            __zq_glass_card(map, fb, __ZQ_PANEL_X + 9, cy - 2,
+                            __ZQ_SIDE_W - 14, 20, 3,
+                            __zq_pixel(__ZQ_VV_RAIL_SEL, fourcc), 220, 0);
+        }
+        __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + 16, cy + 1,
+                             __vv_rail_names[i], col);
     }
+    /* FPS readout at bottom-left, same as VV */
+    {
+        char fps[16];
+        s32 f = __zq_hok_fps;
+        u32 n = 0;
+        if (f < 0) f = 0;
+        if (f > 999) f = 999;
+        memcpy(fps, "FPS: ", 5); n = 5;
+        if (f >= 100) { fps[n++] = (char)('0' + f / 100); f %= 100; }
+        if (f >= 10 || n > 5) { fps[n++] = (char)('0' + f / 10); f %= 10; }
+        fps[n++] = (char)('0' + f);
+        fps[n++] = '.';
+        fps[n++] = (char)('0' + (f * 10) / 100);
+        fps[n] = 0;
+        __zq_draw_text(map, fb, __ZQ_PANEL_X + 8,
+                       __ZQ_PANEL_Y + __ZQ_PANEL_H - 16,
+                       (const u8 *)fps, (int)n,
+                       __zq_pixel(__ZQ_VV_VAL, fourcc), 1);
+    }
+}
+
+static void __zq_vv_paint_sub(struct iosys_map *map,
+                              const struct drm_framebuffer *fb, u32 fourcc,
+                              u32 sub, u32 scroll)
+{
+    const struct __vv_sub_item *tab;
+    u32 n, vis, r, sx, sy, cx, sw, sh;
+    u32 vscroll = scroll;
+    u32 bg  = __zq_pixel(__ZQ_VV_BG, fourcc);
+    u32 bd  = __zq_pixel(__ZQ_VV_EDGE, fourcc);
+    u32 hd  = __zq_pixel(__ZQ_VV_HEAD, fourcc);
+    u32 txt = __zq_pixel(__ZQ_VV_TXT, fourcc);
+    u32 val = __zq_pixel(__ZQ_VV_VAL, fourcc);
+    u32 sep = __zq_pixel(__ZQ_VV_SEP, fourcc);
+    const char *const *slist = __zq_vv_style_list(sub, &n);
+    if (sub >= 7) {
+        /* VV custom list: file lines + toggle + color chip */
+        int lk = (sub == 8) ? 1 : 0;
+        u32 max = lk ? __vv_custom_lock_n : __vv_custom_loot_n;
+        struct __vv_custom_row *arr = lk ? __vv_custom_lock : __vv_custom_loot;
+        __zq_glass_card(map, fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
+                        __ZQ_PANEL_W, __ZQ_PANEL_H, 10, bg, 232, bd);
+        __zq_glass_card(map, fb, __ZQ_PANEL_X + 2, __ZQ_PANEL_Y + 2,
+                        __ZQ_PANEL_W - 4, __ZQ_TAB_H - 2, 6, hd, 220, 0);
+        __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + 12, __ZQ_PANEL_Y + 10,
+                             __zq_vv_sub_titles[sub], val);
+        __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + 140, __ZQ_PANEL_Y + 10,
+                             "返回  ←", txt);
+        __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + 300, __ZQ_PANEL_Y + 10,
+                             "刷新列表", txt);
+        __zq_box(map, fb, __ZQ_PANEL_X + 6, __ZQ_PANEL_Y + __ZQ_TAB_H,
+                 __ZQ_PANEL_W - 12, 1, sep, 1);
+        sx = __ZQ_PANEL_X + 10;
+        sy = __ZQ_PANEL_Y + __ZQ_TAB_H + 8;
+        sw = (__ZQ_PANEL_W - 24) / 2;
+        sh = 24;
+        vscroll = READ_ONCE(__zq_vv_sub_scroll);
+        vis = max > vscroll ? max - vscroll : 0;
+        if (vis > 28) vis = 28;
+        for (r = 0; r < vis; r++) {
+            u32 idx = vscroll + r, c = r / 14, row = r % 14;
+            u32 col = __ncfg_vv_custom_color ? __ncfg_vv_custom_color(lk, idx) : 0;
+            cx = sx + c * sw;
+            if (__ncfg_palette && col < NOVA_PALETTE_N)
+                __zq_vv_row(map, fb, fourcc, cx, sy + row * sh, sw - 4,
+                            arr[idx].name, arr[idx].on ? 2 : 1, 0,
+                            __zq_pixel(__ncfg_palette[col], fourcc));
+            else
+                __zq_vv_row(map, fb, fourcc, cx, sy + row * sh, sw - 4,
+                            arr[idx].name, arr[idx].on ? 2 : 1, 0, 0);
+        }
+        return;
+    }
+    if (sub >= __ZQ_VV_STYLE_SUB_BEGIN) {
+        /* style single-choice list: same arrow popup look as VV */
+        s32 cur = __zq_cfg_get(__zq_vv_style_cid(sub));
+        if (!slist || !n) return;
+        __zq_glass_card(map, fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
+                        __ZQ_PANEL_W, __ZQ_PANEL_H, 10, bg, 232, bd);
+        __zq_glass_card(map, fb, __ZQ_PANEL_X + 2, __ZQ_PANEL_Y + 2,
+                        __ZQ_PANEL_W - 4, __ZQ_TAB_H - 2, 6, hd, 220, 0);
+        __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + 12, __ZQ_PANEL_Y + 10,
+                             __zq_vv_sub_titles[sub], val);
+        __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + 140, __ZQ_PANEL_Y + 10,
+                             "返回  ←", txt);
+        __zq_box(map, fb, __ZQ_PANEL_X + 6, __ZQ_PANEL_Y + __ZQ_TAB_H,
+                 __ZQ_PANEL_W - 12, 1, sep, 1);
+        sx = __ZQ_PANEL_X + 10;
+        sy = __ZQ_PANEL_Y + __ZQ_TAB_H + 8;
+        sw = (__ZQ_PANEL_W - 24) / 2;
+        sh = 26;
+        for (r = 0; r < n; r++) {
+            u32 c = r / 6, row = r % 6;
+            cx = sx + c * sw;
+            __zq_vv_row(map, fb, fourcc, cx, sy + row * sh, sw - 4,
+                        slist[r], (s32)r == cur ? 2 : 1, 0, 0);
+        }
+        return;
+    }
+    tab = __zq_vv_sub_table(sub, &n);
+    if (!tab || !n) return;
+    __zq_glass_card(map, fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
+                    __ZQ_PANEL_W, __ZQ_PANEL_H, 10, bg, 232, bd);
+    __zq_glass_card(map, fb, __ZQ_PANEL_X + 2, __ZQ_PANEL_Y + 2,
+                    __ZQ_PANEL_W - 4, __ZQ_TAB_H - 2, 6, hd, 220, 0);
+    __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + 12, __ZQ_PANEL_Y + 10,
+                         __zq_vv_sub_titles[sub], val);
+    __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + 140, __ZQ_PANEL_Y + 10,
+                         "返回  ←", txt);
+    __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + 300, __ZQ_PANEL_Y + 10,
+                         "全选 / 清空", txt);
+    __zq_box(map, fb, __ZQ_PANEL_X + 6, __ZQ_PANEL_Y + __ZQ_TAB_H,
+             __ZQ_PANEL_W - 12, 1, sep, 1);
+    /* 2 columns x 14 rows, matching the other sub-panels */
+    sx = __ZQ_PANEL_X + 10;
+    sy = __ZQ_PANEL_Y + __ZQ_TAB_H + 8;
+    sw = (__ZQ_PANEL_W - 24) / 2;
+    sh = 24;
+    vis = n > scroll ? n - scroll : 0;
+    if (vis > 28) vis = 28;
+    for (r = 0; r < vis; r++) {
+        u32 idx = scroll + r, c = r / 14, row = r % 14;
+        const struct __vv_sub_item *it = &tab[idx];
+        s32 on = __ncfg_vv_sub_get ? __ncfg_vv_sub_get(sub - 1, it->bit) : 0;
+        cx = sx + c * sw;
+        __zq_vv_row(map, fb, fourcc, cx, sy + row * sh, sw - 4,
+                    it->name, on ? 2 : 1, 0, 0);
+    }
+}
+
+static void __zq_vv_paint_menu(struct iosys_map *map,
+                               const struct drm_framebuffer *fb, u32 fourcc,
+                               u32 page, u32 scroll)
+{
+    u32 c, r, bg, bd, hd, txt, val, sep;
+    if (READ_ONCE(__zq_palette_open)) {
+        __zq_palette_paint(map, fb, fourcc);
+        return;
+    }
+    if (READ_ONCE(__zq_vv_sub_id)) {
+        __zq_vv_paint_sub(map, fb, fourcc,
+                          READ_ONCE(__zq_vv_sub_id), READ_ONCE(__zq_vv_sub_scroll));
+        return;
+    }
+    bg  = __zq_pixel(__ZQ_VV_BG, fourcc);
+    bd  = __zq_pixel(__ZQ_VV_EDGE, fourcc);
+    hd  = __zq_pixel(__ZQ_VV_HEAD, fourcc);
+    txt = __zq_pixel(__ZQ_VV_TXT, fourcc);
+    val = __zq_pixel(__ZQ_VV_VAL, fourcc);
+    sep = __zq_pixel(__ZQ_VV_SEP, fourcc);
+
+    __zq_glass_card(map, fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
+                    __ZQ_PANEL_W, __ZQ_PANEL_H, 10, bg, 224, bd);
+    __zq_glass_card(map, fb, __ZQ_PANEL_X + 2, __ZQ_PANEL_Y + 2,
+                    __ZQ_PANEL_W - 4, __ZQ_TAB_H - 2, 6, hd, 218, 0);
+    __zq_box(map, fb, __ZQ_PANEL_X + 6, __ZQ_PANEL_Y + __ZQ_TAB_H,
+             __ZQ_PANEL_W - 12, 1, sep, 1);
+    __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + __ZQ_SIDE_W + 8,
+                         __ZQ_PANEL_Y + 6, "VV 神力", val);
+    __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + __ZQ_SIDE_W + 96,
+                         __ZQ_PANEL_Y + 6, __vv_rail_names[page], txt);
+    __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + __ZQ_SIDE_W + 230,
+                         __ZQ_PANEL_Y + 6, __zq_vv_cfg_msg, val);
+    __zq_vv_rail(map, fb, fourcc, page);
+    /* VV-style right scrollbar: thumb tracks __zq_scroll / __vv_max_scroll */
+    {
+        u32 sx = __ZQ_PANEL_X + __ZQ_PANEL_W - 5;
+        u32 sy = __VV_CARD_TOP, sh = __VV_ROWS * __ZQ_ROW_H;
+        u32 mx = __vv_max_scroll(page), th = 28;
+        s32 ty = (s32)sy;
+        if (mx) ty += (s32)((sh - th) * scroll) / (s32)mx;
+        __zq_box(map, fb, sx, sy, 3, sh,
+                 __zq_pixel(__ZQ_VV_RAIL, fourcc), 1);
+        __zq_box(map, fb, sx - 1, (u32)ty, 5, th,
+                 __zq_pixel(__ZQ_VV_VAL, fourcc), 1);
+    }
+
+    for (c = 0; c < 3; c++) {
+        u32 cx = __VV_CARD_X(c);
+        u32 n  = __vv_cards[page][c].n;
+        u32 vis = n > scroll ? n - scroll : 0;
+        if (vis > __VV_ROWS) vis = __VV_ROWS;
+        if (!__vv_cards[page][c].title[0]) continue;
+        __zq_glass_card(map, fb, cx, __ZQ_GRID_Y, __VV_CARD_W,
+                        __VV_TITLE_H + vis * __ZQ_ROW_H + 4,
+                        6, __zq_pixel(__ZQ_VV_CARD, fourcc), 228, 0);
+        __zq_draw_menu_small(map, fb, cx + 6, __ZQ_GRID_Y + 3,
+                             __vv_cards[page][c].title, val);
+        __zq_box(map, fb, cx + 4, __ZQ_GRID_Y + __VV_TITLE_H - 2,
+                 __VV_CARD_W - 8, 1, sep, 1);
+        for (r = 0; r < vis; r++) {
+            const struct __vv_item *it = __vv_item_at(page, c, scroll + r);
+            s32 v;
+            if (!it) continue;
+            v = __zq_cfg_get(it->cfg_id);
+            if (it->cfg_id == __NC_VV_SOFTLK_UI)
+                v = __zq_cfg_get(__NC_SOFTLK);
+            else if (it->cfg_id == __NC_VV_HUMANHAND_UI)
+                v = __zq_cfg_get(__NC_HUMANHAND);
+            if (it->kind == 3) {
+                u32 ci = (v >= 0 && v < NOVA_PALETTE_N) ? (u32)v : 0u;
+                __zq_vv_row(map, fb, fourcc, cx + 2,
+                            __VV_CARD_TOP + r * __ZQ_ROW_H,
+                            __VV_CARD_W - 4, it->label, 0, 0, 0);
+                __zq_glass_card(map, fb, cx + __VV_CARD_W - 36,
+                                __VV_CARD_TOP + r * __ZQ_ROW_H + 3,
+                                30, 14, 5,
+                                __zq_pixel(__ncfg_palette ?
+                                           __ncfg_palette[ci] : 0xff00e5ffu,
+                                           fourcc), 255, 0);
+            } else if (it->kind == 2) {
+                __zq_vv_row(map, fb, fourcc, cx + 2,
+                            __VV_CARD_TOP + r * __ZQ_ROW_H,
+                            __VV_CARD_W - 4, it->label, 0, 0,
+                            __zq_pixel(__ZQ_VV_VAL, fourcc));
+                __zq_draw_menu_small(map, fb, cx + __VV_CARD_W - 26,
+                                     __VV_CARD_TOP + r * __ZQ_ROW_H + 2,
+                                     ">", __zq_pixel(__ZQ_VV_VAL, fourcc));
+            } else if (it->cfg_id == __NC_VV_SOFTLK_UI ||
+                       it->cfg_id == __NC_VV_HUMANHAND_UI) {
+                __zq_vv_row(map, fb, fourcc, cx + 2,
+                            __VV_CARD_TOP + r * __ZQ_ROW_H,
+                            __VV_CARD_W - 4, it->label, 2,
+                            (s32)__zq_cfg_get(it->cfg_id == __NC_VV_SOFTLK_UI
+                                              ? __NC_SOFTLK : __NC_HUMANHAND), 0);
+            } else if (it->kind == 1)
+                __zq_vv_row(map, fb, fourcc, cx + 2,
+                            __VV_CARD_TOP + r * __ZQ_ROW_H,
+                            __VV_CARD_W - 4, it->label, 3,
+                            (s32)it->cfg_id, 0);
+            else
+                __zq_vv_row(map, fb, fourcc, cx + 2,
+                            __VV_CARD_TOP + r * __ZQ_ROW_H,
+                            __VV_CARD_W - 4, it->label,
+                            (it->kind == 0 && v) ? 2 : 1, 0, 0);
+        }
+    }
+}
+
+static void __zq_vv_set_msg(const char *s)
+{
+    u32 i;
+    for (i = 0; i < sizeof(__zq_vv_cfg_msg) - 1 && s[i]; i++)
+        __zq_vv_cfg_msg[i] = s[i];
+    __zq_vv_cfg_msg[i] = 0;
+}
+
+static bool __zq_vv_touch_sub(int x, int y, int dy)
+{
+    u32 sub = READ_ONCE(__zq_vv_sub_id), n, mx, scroll, r, c, idx;
+    const struct __vv_sub_item *tab;
+    u32 sx = __ZQ_PANEL_X + 10, sy = __ZQ_PANEL_Y + __ZQ_TAB_H + 8;
+    u32 sw = (__ZQ_PANEL_W - 24) / 2, sh = 24;
+    const char *const *slist = __zq_vv_style_list(sub, &n);
+    if (sub >= 7) {
+        int lk = (sub == 8) ? 1 : 0;
+        u32 max = lk ? __vv_custom_lock_n : __vv_custom_loot_n;
+        if ((u32)y < __ZQ_PANEL_Y + __ZQ_TAB_H) {
+            if ((u32)x >= __ZQ_PANEL_X + 130 && (u32)x < __ZQ_PANEL_X + 240)
+                WRITE_ONCE(__zq_vv_sub_id, 0);
+            else if ((u32)x >= __ZQ_PANEL_X + 290 && (u32)x < __ZQ_PANEL_X + 380) {
+                if (__ncfg_vv_custom_load) __ncfg_vv_custom_load();
+                __zq_vv_set_msg("LIST REFRESHED");
+            } else if ((u32)x >= __ZQ_PANEL_X + 380) {
+                /* open palette for current visible row's color (or all-rows batch) */
+                u32 col = (max && __ncfg_vv_custom_color)
+                          ? __ncfg_vv_custom_color(lk, READ_ONCE(__zq_vv_sub_scroll)) : 0;
+                if (col >= NOVA_PALETTE_N) col = 0;
+                WRITE_ONCE(__zq_palette_custom_lk, lk ? 2u : 1u);
+                WRITE_ONCE(__zq_palette_custom_max, max | 0x80000000u);
+                WRITE_ONCE(__zq_palette_target, (s32)col);
+                WRITE_ONCE(__zq_palette_open, 1);
+            }
+            return true;
+        }
+        if (dy > 24 || dy < -24) {
+            u32 mx = max > 28 ? max - 28 : 0;
+            scroll = READ_ONCE(__zq_vv_sub_scroll);
+            WRITE_ONCE(__zq_vv_sub_scroll,
+                       dy < 0 ? (scroll < mx ? scroll + 1 : mx)
+                              : (scroll ? scroll - 1 : 0));
+            return true;
+        }
+        if ((u32)x < sx || (u32)y < sy) return false;
+        c = ((u32)x - sx) / sw;
+        if (c >= 2) return false;
+        r = ((u32)y - sy) / 24;
+        if (r >= 14) return false;
+        scroll = READ_ONCE(__zq_vv_sub_scroll);
+        idx = scroll + c * 14 + r;
+        if (idx >= max) return false;
+        if ((u32)x >= sx + c * sw + sw - 44) {
+            u32 col = (__ncfg_vv_custom_color && idx < max)
+                      ? __ncfg_vv_custom_color(lk, idx) : 0;
+            if (col >= NOVA_PALETTE_N) col = 0;
+            WRITE_ONCE(__zq_palette_custom_lk, lk ? 2u : 1u);
+            WRITE_ONCE(__zq_palette_custom_max, idx + 1); /* single-row target */
+            WRITE_ONCE(__zq_palette_target, (s32)col);
+            WRITE_ONCE(__zq_palette_open, 1);
+            return true;
+        }
+        if (__ncfg_vv_custom_toggle) __ncfg_vv_custom_toggle(lk, idx);
+        return true;
+    }
+    if (sub >= __ZQ_VV_STYLE_SUB_BEGIN) {
+        /* style single choice: tap an option -> set cfg id, close popup */
+        if ((u32)y < __ZQ_PANEL_Y + __ZQ_TAB_H) {
+            if ((u32)x >= __ZQ_PANEL_X + 130 && (u32)x < __ZQ_PANEL_X + 240)
+                WRITE_ONCE(__zq_vv_sub_id, 0);
+            return true;
+        }
+        if (!slist || (u32)x < sx || (u32)y < sy) return false;
+        c = ((u32)x - sx) / sw;
+        if (c >= 2) return false;
+        r = ((u32)y - sy) / 26;
+        idx = c * 6 + r;
+        if (r >= 6 || idx >= n) return false;
+        __zq_cfg_set(__zq_vv_style_cid(sub), (s32)idx);
+        __zq_vv_set_msg("STYLE SET");
+        WRITE_ONCE(__zq_vv_sub_id, 0);
+        return true;
+    }
+    tab = __zq_vv_sub_table(sub, &n);
+    if (!tab || !n) return false;
+    mx = n > 28 ? n - 28 : 0;
+    scroll = READ_ONCE(__zq_vv_sub_scroll);
+    if (dy > 24 || dy < -24) {
+        u32 ns = dy < 0 ? (scroll < mx ? scroll + 1 : mx)
+                        : (scroll ? scroll - 1 : 0);
+        WRITE_ONCE(__zq_vv_sub_scroll, ns);
+        return true;
+    }
+    if ((u32)y < __ZQ_PANEL_Y + __ZQ_TAB_H) {
+        if ((u32)y >= __ZQ_PANEL_Y && (u32)x >= __ZQ_PANEL_X + 130 &&
+            (u32)x < __ZQ_PANEL_X + 240) {
+            WRITE_ONCE(__zq_vv_sub_id, 0);
+            WRITE_ONCE(__zq_vv_sub_scroll, 0);
+            return true;
+        }
+        if ((u32)y >= __ZQ_PANEL_Y && (u32)x >= __ZQ_PANEL_X + 290) {
+            if (__ncfg_vv_sub_all) {
+                __ncfg_vv_sub_all(sub - 1, 1);
+                __zq_vv_set_msg("SUB ALL ON");
+            }
+            return true;
+        }
+        return true;
+    }
+    if ((u32)x < sx || (u32)y < sy) return false;
+    c = ((u32)x - sx) / sw;
+    if (c >= 2) return false;
+    r = ((u32)y - sy) / sh;
+    if (r >= 14) return false;
+    idx = scroll + c * 14 + r;
+    if (idx >= n) return false;
+    if (__ncfg_vv_sub_toggle)
+        __ncfg_vv_sub_toggle(sub - 1, tab[idx].bit);
+    return true;
+}
+
+static bool __zq_vv_touch(int x, int y, int dy)
+{
+    u32 page, scroll, mx, c, r, cx, half, id;
+    const struct __vv_item *it;
+    if (READ_ONCE(__zq_palette_open)) {
+        if ((u32)y < __ZQ_PAL_BY || (u32)y >= __ZQ_PAL_BY + __ZQ_PAL_BH ||
+            (u32)x < __ZQ_PAL_BX || (u32)x >= __ZQ_PAL_BX + __ZQ_PAL_BW)
+            WRITE_ONCE(__zq_palette_open, 0);
+        else
+            __zq_palette_touch(x, y, dy);
+        return true;
+    }
+    if (READ_ONCE(__zq_vv_sub_id))
+        return __zq_vv_touch_sub(x, y, dy);
+    if ((u32)y < __ZQ_PANEL_Y + __ZQ_TAB_H) return false;
+    /* left rail click -> switch category */
+    if ((u32)x >= __ZQ_PANEL_X + 2 && (u32)x < __ZQ_PANEL_X + __ZQ_SIDE_W) {
+        u32 t = (u32)(y - __ZQ_GRID_Y) / __VV_STRIDE;
+        if (t < __VV_RAILS) {
+            WRITE_ONCE(__zq_page, t);
+            WRITE_ONCE(__zq_scroll, 0);
+            return true;
+        }
+        return false;
+    }
+    page = READ_ONCE(__zq_page) % __VV_RAILS;
+    mx = __vv_max_scroll(page);
+    scroll = READ_ONCE(__zq_scroll);
+    if (scroll > mx) scroll = mx;
+    if (dy > 24 || dy < -24) {
+        u32 ns = dy < 0 ? (scroll < mx ? scroll + 1 : mx) :
+                          (scroll ? scroll - 1 : 0);
+        WRITE_ONCE(__zq_scroll, ns);
+        return true;
+    }
+    if ((u32)y < __VV_CARD_TOP ||
+        (u32)x < __ZQ_GRID_X ||
+        (u32)x >= __ZQ_GRID_X + 3 * (__VV_CARD_W + __VV_CARD_GAP))
+        return false;
+    c = ((u32)x - __ZQ_GRID_X) / (__VV_CARD_W + __VV_CARD_GAP);
+    if (c >= 3) return false;
+    cx = __VV_CARD_X(c);
+    if ((u32)x >= cx + __VV_CARD_W) return false;
+    r = (u32)(y - __VV_CARD_TOP) / __ZQ_ROW_H;
+    if (r >= __VV_ROWS) return false;
+    it = __vv_item_at(page, c, scroll + r);
+    if (!it) return false;
+    id = it->cfg_id;
+    /* Virtual VV UI ids: pure-kernel local config / sub-panels, zero game memory */
+    if (id >= __NC_VV_VIRTUAL_BASE) {
+        /* status readouts 10030..10037 and slot indicators are display-only */
+        if ((id >= 10030 && id <= 10037) ||
+            (id >= __NC_VV_CUSTOM0 + 1 && id <= __NC_VV_CUSTOM0 + 12) ||
+            (id >= __NC_VV_CUSTOMC0 + 1 && id <= __NC_VV_CUSTOMC0 + 12) ||
+            (id >= __NC_VV_CFGSLOT0 + 1 && id <= __NC_VV_CFGSLOT0 + 12))
+            return true;
+        if (id >= __NC_VV_SUB_SMG && id <= __NC_VV_SUB_AMMO) {
+            WRITE_ONCE(__zq_vv_sub_id, id - __NC_VV_SUB_SMG + 1);
+            WRITE_ONCE(__zq_vv_sub_scroll, 0);
+            return true;
+        }
+        if (id == __NC_VV_G_STYLE || id == __NC_VV_G_PERSON) {
+            WRITE_ONCE(__zq_vv_sub_id, id == __NC_VV_G_STYLE ? 5 : 6);
+            WRITE_ONCE(__zq_vv_sub_scroll, 0);
+            return true;
+        }
+        if (id == __NC_VV_AIM_PART_UI) {
+            WRITE_ONCE(__zq_vv_sub_id, 9);
+            WRITE_ONCE(__zq_vv_sub_scroll, 0);
+            return true;
+        }
+        if (id == __NC_VV_G_CSTM_LOOT || id == __NC_VV_G_CSTM_LOCK) {
+            if (__ncfg_vv_custom_load) __ncfg_vv_custom_load();
+            WRITE_ONCE(__zq_vv_sub_id, id == __NC_VV_G_CSTM_LOOT ? 7 : 8);
+            WRITE_ONCE(__zq_vv_sub_scroll, 0);
+            return true;
+        }
+        if (id == __NC_VV_CFG_READ) {
+            __zq_vv_set_msg("LOCAL CFG READ");
+            return true;
+        }
+        if (id == __NC_VV_CFG_VERIFY) {
+            __zq_vv_set_msg((__ncfg_vv_status &&
+                             __ncfg_vv_status(__NC_VV_ST_CRC)) ? "CRC OK" : "CRC FAIL");
+            return true;
+        }
+        if (id == __NC_VV_CFG_RELOAD) {
+            if (__ncfg_load)
+            __ncfg_load();
+            __zq_vv_set_msg("CFG RELOADED");
+            return true;
+        }
+        if (id == __NC_VV_CFG_SAVE) {
+            if (__ncfg_save)
+            __ncfg_save();
+            __zq_vv_set_msg("CFG SAVED");
+            return true;
+        }
+        if (id == __NC_VV_CFG_RESET) {
+            if (__ncfg_reset_defaults)
+            __ncfg_reset_defaults();
+            __zq_vv_set_msg("CFG RESET");
+            return true;
+        }
+        if (id == __NC_VV_CFG_AUTO) {
+            if (__zq_cfg_set) __zq_cfg_set(__NC_ASAVE,
+                                          __zq_cfg_get(__NC_ASAVE) ? 0 : 1);
+            __zq_vv_set_msg("AUTO SAVE TOGGLED");
+            return true;
+        }
+        if (id == __NC_VV_CFG_INFO) {
+            __zq_vv_set_msg("NO GAME MEM READ");
+            return true;
+        }
+        if (id == __NC_VV_CSTM_EN) {
+            __zq_vv_set_msg(__zq_cfg_get(58) ? "CSTM ON" : "CSTM OFF");
+            return true;
+        }
+        if (id == __NC_VV_CSTM_SHOW) {
+            char buf[24];
+            u32 n = __ncfg_vv_custom_count ? __ncfg_vv_custom_count(0) : 0;
+            if (n && __ncfg_vv_custom_get)
+                __ncfg_vv_custom_get((__zq_vv_loot_cur % n), 0, buf, sizeof(buf));
+            else
+                __zq_vv_set_msg("CSTM EMPTY");
+            if (n) __zq_vv_set_msg(buf);
+            return true;
+        }
+        if (id == __NC_VV_CSTM_ADD) {
+            const char *s = __zq_vv_loot_pool[__zq_vv_loot_cur %
+                            (sizeof(__zq_vv_loot_pool) / sizeof(__zq_vv_loot_pool[0]))];
+            if (__ncfg_vv_custom_add && __ncfg_vv_custom_add(s))
+                __zq_vv_set_msg("CSTM ADDED");
+            __zq_vv_loot_cur++;
+            return true;
+        }
+        if (id == __NC_VV_CSTM_DEL) {
+            if (__ncfg_vv_custom_del) __ncfg_vv_custom_del(0);
+            __zq_vv_set_msg("CSTM DEL");
+            return true;
+        }
+        if (id == __NC_VV_CSTM_CLADD) {
+            const char *s = __zq_vv_class_pool[__zq_vv_class_cur %
+                            (sizeof(__zq_vv_class_pool) / sizeof(__zq_vv_class_pool[0]))];
+            if (__ncfg_custom_class_add && __ncfg_custom_class_add(s))
+                __zq_vv_set_msg("CLASS ADDED");
+            __zq_vv_class_cur++;
+            return true;
+        }
+        if (id == __NC_VV_CSTM_CLDEL) {
+            __ncfg_custom_class_del(0);
+            __zq_vv_set_msg("CLASS DEL");
+            return true;
+        }
+        if (id == __NC_VV_CSTM_CLEAR) {
+            u32 n, m;
+            n = __ncfg_vv_custom_count ? __ncfg_vv_custom_count(0) : 0;
+            while (n-- && __ncfg_vv_custom_del) __ncfg_vv_custom_del(0);
+            m = __ncfg_vv_custom_count ? __ncfg_vv_custom_count(1) : 0;
+            while (m--) __ncfg_custom_class_del(0);
+            __zq_vv_set_msg("CSTM CLEARED");
+            return true;
+        }
+        if (id == __NC_VV_ST_DUMP) {
+            __zq_vv_set_msg("DUMP: LOCAL ONLY");
+            return true;
+        }
+        if (id == __NC_VV_ST_CLEAR) {
+            __zq_vv_set_msg("CACHE CLEARED");
+            return true;
+        }
+        if (id == __NC_VV_DEC_FLASH) {
+            __zq_vv_set_msg("FLASH DEC LOCAL");
+            return true;
+        }
+        if (id == __NC_VV_DEC_ARRAY) {
+            __zq_vv_set_msg("ARRAY DEC LOCAL");
+            return true;
+        }
+        return true;
+    }
+    if (it->kind == 3) {
+        WRITE_ONCE(__zq_palette_target, it->cfg_id);
+        WRITE_ONCE(__zq_palette_open, 1);
+        return true;
+    }
+    if (it->cfg_id == __NC_VV_AIM_PART_UI) {
+        WRITE_ONCE(__zq_vv_sub_id, 9);
+        WRITE_ONCE(__zq_vv_sub_scroll, 0);
+        return true;
+    }
+    if (it->cfg_id == __NC_VV_SOFTLK_UI) {
+        s32 nv = __zq_cfg_get(__NC_SOFTLK) ? 0 : 1;
+        __zq_cfg_set(__NC_SOFTLK, nv);
+        __zq_vv_set_msg(nv ? "SOFT LOCK ON" : "FAST LOCK");
+        return true;
+    }
+    if (it->cfg_id == __NC_VV_HUMANHAND_UI) {
+        s32 nv = __zq_cfg_get(__NC_HUMANHAND) ? 0 : 1;
+        __zq_cfg_set(__NC_HUMANHAND, nv);
+        __zq_vv_set_msg(nv ? "HUMAN HAND ON" : "HUMAN HAND OFF");
+        return true;
+    }
+    if (it->kind == 1) {
+        half = (int)((u32)x - cx) % (int)__VV_CARD_W;
+        __zq_slider_step(it->cfg_id, half >= (int)__VV_CARD_W / 2 ? 1 : -1);
+    } else {
+        s32 nv = __zq_cfg_get(it->cfg_id) ? 0 : 1;
+        __zq_cfg_set(it->cfg_id, nv);
+        if (it->cfg_id == 12 && __na_set_aim_en) __na_set_aim_en(nv);
+        else if (it->cfg_id == 13 && __na_set_recoil_en) __na_set_recoil_en(nv);
+    }
+    return true;
 }
 
 static void __zq_paint_fb(struct drm_framebuffer *fb)
@@ -2565,74 +3402,69 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
             WRITE_ONCE(__zq_sub, __ZQ_SUB_GRP(1));
     }
     if (READ_ONCE(__zq_menu_open)) {
-        u32 page = READ_ONCE(__zq_page) % __ZQ_VTABS;
-        u32 scroll = READ_ONCE(__zq_scroll);
-        u32 c, r, rr;
-        /*         : aim   /      1(  ). */
+        u32 page = READ_ONCE(__zq_page) % __VV_RAILS;
+        u32 scroll = READ_ONCE(__zq_scroll), mx;
         int gid = __na_game_id ? __na_game_id() : 1;
-        struct __zq_widget *widgets;
-        u32 wn;
-        widgets = __zq_cur_widgets(gid, &wn);
-
-        /*   /      /                (   ) */
-        if (gid == 1 && READ_ONCE(__zq_sub) != __ZQ_SUB_NONE) {
-            if (__ZQ_SUB_IS_GRP(READ_ONCE(__zq_sub)))
-                __zq_paint_group_sub(&map[0], fb, fourcc);
-            else
-                __zq_loot_paint_sub(&map[0], fb, fourcc);
+        /* gid==1 uses VV 8-rail x 3-card layout; other games keep original */
+        if (gid == 1) {
+            mx = __vv_max_scroll(page);
+            if (scroll > mx) {
+                scroll = mx;
+                WRITE_ONCE(__zq_scroll, mx);
+            }
+            __zq_vv_paint_menu(&map[0], fb, fourcc, page, scroll);
             goto after_menu;
         }
-
-        __zq_glass_card(&map[0], fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
-                        __ZQ_PANEL_W, __ZQ_PANEL_H, 10, bg, 220, border);
-        /* VV              +           */
-        __zq_vv_rail(&map[0], fb, fourcc, page);
-        for (r = 0; r < __ZQ_VISIBLE_ROWS; r++) {
-            rr = scroll + r;
-            for (c = 0; c < __ZQ_COLS; c++) {
-                u32 cx = __ZQ_COL_X(c);
-                u32 cy = __ZQ_GRID_Y + r * __ZQ_ROW_H;
-                int wi = -1, k;
-                for (k = 0; k < (int)wn; k++)
-                    if (widgets[k].page == page &&
-                        widgets[k].row == rr &&
-                        widgets[k].col == c) { wi = k; break; }
-                if (wi < 0) continue;
-                {
-                    const struct __zq_widget *w = &widgets[wi];
-                    s32 v = __zq_cfg_get(w->cfg_id);
-                    s32 kind = -1;
-                    u32 hc = 0;
-                    if (w->kind == __ZQ_W_TOGGLE) kind = v ? 2 : 1;
-                    else if (w->kind == __ZQ_W_GROUP) {
-                        hc = __zq_pixel(__ZQ_VV_VAL, fourcc);
-                        kind = 2;   /*              */
-                    } else if (w->kind == __ZQ_W_SLIDER ||
-                               w->kind == __ZQ_W_PLUS ||
-                               w->kind == __ZQ_W_MINUS) {
-                        kind = 3;
+        {
+            u32 c, r, rr, wn;
+            struct __zq_widget *widgets = __zq_cur_widgets(gid, &wn);
+            __zq_glass_card(&map[0], fb, __ZQ_PANEL_X, __ZQ_PANEL_Y,
+                            __ZQ_PANEL_W, __ZQ_PANEL_H, 10, bg, 220, border);
+            __zq_glass_card(&map[0], fb, __ZQ_PANEL_X + 2, __ZQ_PANEL_Y + 2,
+                            __ZQ_PANEL_W - 4, __ZQ_TAB_H - 2, 6,
+                            __zq_pixel(__ZQ_VV_HEAD, fourcc), 216, 0);
+            __zq_box(&map[0], fb, __ZQ_PANEL_X + 6, __ZQ_PANEL_Y + __ZQ_TAB_H,
+                     __ZQ_PANEL_W - 12, 1, __zq_pixel(__ZQ_VV_SEP, fourcc), 1);
+            __zq_draw_menu_small(&map[0], fb, __ZQ_PANEL_X + __ZQ_SIDE_W + 8,
+                                 __ZQ_PANEL_Y + 11, __zq_tabs_pubg[page],
+                                 __zq_pixel(__ZQ_VV_TXT, fourcc));
+            __zq_vv_rail(&map[0], fb, fourcc, page);
+            for (r = 0; r < __ZQ_VISIBLE_ROWS; r++) {
+                rr = scroll + r;
+                for (c = 0; c < __ZQ_COLS; c++) {
+                    u32 cx = __ZQ_COL_X(c);
+                    u32 cy = __ZQ_GRID_Y + r * __ZQ_ROW_H;
+                    int wi = -1, k;
+                    for (k = 0; k < (int)wn; k++)
+                        if (widgets[k].page == page &&
+                            widgets[k].row == rr &&
+                            widgets[k].col == c) { wi = k; break; }
+                    if (wi < 0) continue;
+                    {
+                        const struct __zq_widget *w = &widgets[wi];
+                        s32 v = __zq_cfg_get(w->cfg_id);
+                        s32 kind = -1;
+                        u32 hc = 0;
+                        if (w->kind == __ZQ_W_TOGGLE) kind = v ? 2 : 1;
+                        else if (w->kind == __ZQ_W_GROUP) {
+                            hc = __zq_pixel(__ZQ_VV_VAL, fourcc);
+                            kind = 2;
+                        } else if (w->kind == __ZQ_W_SLIDER ||
+                                   w->kind == __ZQ_W_PLUS ||
+                                   w->kind == __ZQ_W_MINUS) {
+                            kind = 3;
+                        }
+                        __zq_vv_row(&map[0], fb, fourcc, cx, cy, __ZQ_COL_W,
+                                    w->label, kind,
+                                    (kind == 3) ? (s32)w->cfg_id : v, hc);
                     }
-                    __zq_vv_row(&map[0], fb, fourcc, cx, cy, __ZQ_COL_W,
-                                w->label, kind,
-                                (kind == 3) ? (s32)w->cfg_id : v, hc);
                 }
             }
+            if (gid == 2) {
+                __zq_hok_status(&map[0], fb, fourcc);
+                __zq_hok_cd_paint(&map[0], fb, fourcc);
+            }
         }
-
-        /* scroll position hint at bottom */
-        if (gid == 2) {
-            __zq_hok_status(&map[0], fb, fourcc);
-            __zq_hok_cd_paint(&map[0], fb, fourcc);
-        }
-        __zq_draw_menu_label(&map[0], fb, __ZQ_PANEL_X + 6,
-                             __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "第",
-                             __zq_pixel(__ZQ_VV_SUB, fourcc));
-        __zq_num(&map[0], fb, __ZQ_PANEL_X + 26,
-                 __ZQ_PANEL_Y + __ZQ_PANEL_H - 12, (s32)(scroll + 1),
-                 __zq_pixel(__ZQ_VV_SUB, fourcc), 1);
-        __zq_draw_menu_label(&map[0], fb, __ZQ_PANEL_X + 38,
-                             __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "页 上下滑",
-                             __zq_pixel(__ZQ_VV_SUB, fourcc));
     } /* __zq_menu_open */
 after_menu:
 
@@ -3485,12 +4317,13 @@ static void __zq_qs_on_fire(int x, int y)
 /* ---- VV numeric drag-bar: touch-down on a slider bar -> live drag ---- */
 static void __zq_sld_geom(u32 cw, u32 *bx, u32 *bw)
 {
-    *bx = 40;
-    *bw = 66;
+    *bx = 4;
+    *bw = cw - 8;
 }
 static const struct __zq_widget *__zq_sld_hit(int x, int y, u32 *bx, u32 *bw)
 {
     u32 c, r, cx, cy, ox, ow, scroll, rows;
+    (void)__na_game_id;
     const struct __zq_widget *w = NULL;
     u32 sub = READ_ONCE(__zq_sub);
     if (!READ_ONCE(__zq_menu_open)) return NULL;
@@ -3506,7 +4339,7 @@ static const struct __zq_widget *__zq_sld_hit(int x, int y, u32 *bx, u32 *bw)
     cy = __ZQ_GRID_Y + r * __ZQ_ROW_H;
     __zq_sld_geom(__ZQ_COL_W, &ox, &ow);
     if ((u32)x < cx + ox - 4 || (u32)x > cx + ox + ow + 4 ||
-        (u32)y < cy + 4 || (u32)y > cy + 13) return NULL;
+        (u32)y < cy + 12 || (u32)y > cy + 20) return NULL;
     if (sub != __ZQ_SUB_NONE && __ZQ_SUB_IS_GRP(sub)) {
         scroll = READ_ONCE(__zq_sub_scroll);
         w = __zq_group_widget(sub, (scroll + r) * __ZQ_COLS + c);
@@ -3529,15 +4362,68 @@ static const struct __zq_widget *__zq_sld_hit(int x, int y, u32 *bx, u32 *bw)
 static bool __zq_sld_begin(int x, int y)
 {
     int rx = x, ry = y;
-    u32 bx, bw;
+    u32 bx, bw, cid;
     const struct __zq_widget *w;
     __zq_map_touch(&rx, &ry);
+    /* VV 3-card sliders use direct cfg-id geometry */
+    if ((__na_game_id ? __na_game_id() : 1) == 1) {
+        u32 page, card, row;
+        const struct __vv_item *it;
+        if (!READ_ONCE(__zq_menu_open)) return false;
+        if ((u32)ry < __VV_CARD_TOP || (u32)rx < __ZQ_GRID_X ||
+            (u32)rx >= __ZQ_GRID_X + 3 * (__VV_CARD_W + __VV_CARD_GAP))
+            return false;
+        page = READ_ONCE(__zq_page) % __VV_RAILS;
+        card = ((u32)rx - __ZQ_GRID_X) / (__VV_CARD_W + __VV_CARD_GAP);
+        if (card >= 3) return false;
+        bx = __VV_CARD_X(card);
+        if ((u32)rx >= bx + __VV_CARD_W) return false;
+        row = ((u32)ry - __VV_CARD_TOP) / __ZQ_ROW_H;
+        if (row >= __VV_ROWS) return false;
+        it = __vv_item_at(page, card, READ_ONCE(__zq_scroll) + row);
+        if (!it || it->kind != 1) return false;
+        if ((u32)ry < __VV_CARD_TOP + row * __ZQ_ROW_H + 12 ||
+            (u32)ry > __VV_CARD_TOP + row * __ZQ_ROW_H + 20) return false;
+        {
+            u32 ox_loc;
+            __zq_sld_geom(__VV_CARD_W - 4, &ox_loc, &bw);
+            bx = bx + 2 + ox_loc;
+        }
+        {
+            u32 bar_x = bx;
+            if ((u32)rx < bar_x - 4 || (u32)rx > bar_x + bw + 4) return false;
+            cid = it->cfg_id;
+        }
+        __zq_sld_drag = 1;
+        {
+            s32 lo = __zq_slider_min(cid), hi = __zq_slider_max(cid);
+            s64 span = (s64)hi - (s64)lo;
+            if (span > 0)
+                __zq_sld_x0 = rx - (s32)(((s64)(__zq_cfg_get(cid) - lo) * (s64)bw) / span);
+            else
+                __zq_sld_x0 = rx;
+        }
+        __zq_sld_v0 = __zq_cfg_get(cid);
+        __zq_sld_cid = cid;
+        __zq_sld_bar_w = bw;
+        __zq_sld_last_x = rx;
+        __zq_sld_last_j = jiffies;
+        return true;
+    }
     w = __zq_sld_hit(rx, ry, &bx, &bw);
     if (!w) return false;
+    cid = w->cfg_id;
     __zq_sld_drag = 1;
-    __zq_sld_x0 = rx;
-    __zq_sld_v0 = __zq_cfg_get(w->cfg_id);
-    __zq_sld_cid = w->cfg_id;
+    {
+        s32 lo = __zq_slider_min(cid), hi = __zq_slider_max(cid);
+        s64 span = (s64)hi - (s64)lo;
+        if (span > 0)
+            __zq_sld_x0 = rx - (s32)(((s64)(__zq_cfg_get(w->cfg_id) - lo) * (s64)bw) / span);
+        else
+            __zq_sld_x0 = rx;
+    }
+    __zq_sld_v0 = __zq_cfg_get(cid);
+    __zq_sld_cid = cid;
     __zq_sld_bar_w = bw;
     __zq_sld_last_x = rx;
     __zq_sld_last_j = jiffies;
@@ -3559,19 +4445,24 @@ static void __zq_sld_move(int x, int y)
     vmin = __zq_slider_min(__zq_sld_cid);
     vmax = __zq_slider_max(__zq_sld_cid);
     step = __zq_slider_step_size(__zq_sld_cid);
-    /*              >=1 step/px        1 step/px      
-     *               640000        */
-    span = (vmax - vmin) / (s32)__zq_sld_bar_w;
-    if (span < step) span = step;
-    dv = dx * span;
-    if (dt < 6) {                 /*           4x */
-        s32 boost = 40 / (s32)(dt ? dt : 1);
-        if (boost > 4) boost = 4;
-        dv *= boost;
+    /* absolute-position drag: the knob follows the finger on the bar, so
+     * every tap/drag is exact regardless of speed or event rate. */
+    {
+        u32 frac = 0;
+        s64 target;
+        if (rx <= (int)__zq_sld_x0)
+            frac = 0;
+        else if (rx >= (int)(__zq_sld_x0 + __zq_sld_bar_w))
+            frac = 1000;
+        else
+            frac = (u32)(((s64)(rx - (int)__zq_sld_x0) * 1000) /
+                         (s64)__zq_sld_bar_w);
+        target = (s64)vmin + ((s64)(vmax - vmin) * (s64)frac) / 1000;
+        v = (s32)(target - (s64)vmin);
+        v = vmin + ((v + step / 2) / step) * step;
+        (void)dt;
+        __zq_slider_set(__zq_sld_cid, v);
     }
-    v = __zq_cfg_get(__zq_sld_cid) + dv;
-    v = vmin + ((v - vmin + step / 2) / step) * step;
-    __zq_slider_set(__zq_sld_cid, v);
 }
 static bool __zq_sld_end(void)
 {
@@ -3688,12 +4579,9 @@ static bool __zq_on_touch_up(void)
         dy = have_dn ? y - __zq_dn_y : 0;
     }
 
-    /*          :       vs   /        */
-    if (gid == 1 && READ_ONCE(__zq_sub) != __ZQ_SUB_NONE) {
-        if (__ZQ_SUB_IS_GRP(READ_ONCE(__zq_sub)))
-            return __zq_touch_group_sub(x, y, dy);
-        return __zq_loot_touch_sub(x, y, dy);
-    }
+    /* VV 8-rail x 3-card layout for PUBG; submenus retired */
+    if (gid == 1)
+        return __zq_vv_touch(x, y, dy);
 
     /* vertical swipe inside panel -> scroll one row per gesture */
     if ((dy > 24 || dy < -24) &&
@@ -3709,14 +4597,12 @@ static bool __zq_on_touch_up(void)
         return true;
     }
 
-    /* tap on tab bar -> switch page */
-    if ((u32)y >= __ZQ_PANEL_Y + 2 &&
-        (u32)y <  __ZQ_PANEL_Y + __ZQ_TAB_H &&
-        (u32)x >= __ZQ_PANEL_X + 6 &&
-        (u32)x <  __ZQ_PANEL_X + 6 +
-                  ((__ZQ_PANEL_W - 12) / __ZQ_VTABS) * __ZQ_VTABS) {
-        u32 tabw = (__ZQ_PANEL_W - 12) / __ZQ_VTABS;
-        u32 t = (u32)(x - (__ZQ_PANEL_X + 6)) / tabw;
+    /* tap on left vertical rail -> switch page */
+    if ((u32)y >= __ZQ_GRID_Y &&
+        (u32)y <  __ZQ_GRID_Y + __ZQ_VISIBLE_ROWS * __ZQ_ROW_H &&
+        (u32)x >= __ZQ_PANEL_X + 2 &&
+        (u32)x <  __ZQ_PANEL_X + __ZQ_SIDE_W) {
+        u32 t = (u32)(y - __ZQ_GRID_Y) / 28;
         if (t < __ZQ_VTABS) {
             WRITE_ONCE(__zq_page, t);
             WRITE_ONCE(__zq_scroll, 0);

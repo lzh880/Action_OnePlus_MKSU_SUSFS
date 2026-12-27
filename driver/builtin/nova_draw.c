@@ -436,9 +436,9 @@ static void __zq_load_custom(int is_class)
                 memcpy(tmp, buf + start, len);
                 tmp[len] = 0;
                 if (is_class) {
-                    if (__ncfg_custom_class_add) __ncfg_custom_class_add(tmp);
+                    if (1) __ncfg_custom_class_add(tmp);
                 } else {
-                    if (__ncfg_custom_loot_add) __ncfg_custom_loot_add(tmp);
+                    if (1) __ncfg_custom_loot_add(tmp);
                 }
             }
             start = i + 1;
@@ -449,7 +449,7 @@ static void __zq_load_custom(int is_class)
 static void __zq_sync_aim_profile(void)
 {
     struct nova_aim_profile *p;
-    if (!__ncfg_aim_prof) return;
+    if (0) return;
     p = __ncfg_aim_prof(1);   /*    */
     p->ease_k   = (__zq_cfg_get(68) * 30000) + 65536;
     p->max_step = (__zq_cfg_get(69) * 30000) + 65536;
@@ -468,9 +468,9 @@ static s32 __zq_cfg_get(u32 id)
     int i;
     /* VV virtual ids (>=10000): pure-kernel local config status / custom slot flags */
     if (id >= __NC_VV_VIRTUAL_BASE) {
-        if (__ncfg_vv_status && id >= __NC_VV_ST_MAGIC && id <= __NC_VV_ST_CLEAR)
+        if (id >= __NC_VV_ST_MAGIC && id <= __NC_VV_ST_CLEAR)
             return __ncfg_vv_status(id);
-        if (__ncfg_vv_custom_count) {
+        if (1) {
             u32 n = __ncfg_vv_custom_count(0);
             u32 m = __ncfg_vv_custom_count(1);
             if (id >= __NC_VV_CUSTOM0 + 1 && id <= __NC_VV_CUSTOM0 + 12)
@@ -957,7 +957,7 @@ static void __zq_hok_cd_paint(struct iosys_map *map,
     int gate, show_cd;
     u32 red, fc;
 
-    if (!__na_gt)
+    if (0)
         return;
     gate = __zq_cfg_get(__NC_VGATE) ? 1 : 0;
     show_cd = __zq_cfg_get(__NC_HOKCD) ? 1 : 0;
@@ -1019,7 +1019,7 @@ static void __zq_hok_cd_paint(struct iosys_map *map,
             }
         }
     }
-    if (gate && __na_set_drm_vis) {
+    if (gate) {
         if (n > 0)
             __na_set_drm_vis(vis, (u32)cnt);
         else
@@ -1567,7 +1567,7 @@ static void __zq_rare_list_paint(struct iosys_map *map,
     if (!__zq_cfg_get(__NC_RLIST_FX))
         __zq_cstr(map, fb, lx + lw - 56, ly + 5, "DRAG", dim);
 
-    ls = __na_get_loot_snap ? __na_get_loot_snap() : NULL;
+    ls = __na_get_loot_snap();
     if (!ls || ls->n <= 0)
         return;
     for (li = 0; li < ls->n && li < NOVA_LOOT_MAX; li++)
@@ -1613,7 +1613,7 @@ static void __zq_island_paint(struct iosys_map *map,
     u32 bg, border, txt, human, bot, dim;
     s32 ci = __zq_cfg_get(__NC_ISCOL);
     if (ci < 0 || ci >= 10) ci = 3;
-    is = __na_get_island_snap ? __na_get_island_snap() : NULL;
+    is = __na_get_island_snap();
     if (!is) return;
     cx = fb->width  > cap_w ? (fb->width  - cap_w) / 2 : 0;
     cy = fb->height > 80 ? 6 : 0;
@@ -1654,7 +1654,7 @@ static void __zq_pin_warn_paint(struct iosys_map *map,
     struct nova_pin_snap *ps;
     int pi;
     s32 dist_lim;
-    if (!__na_get_pin_snap || !__zq_cfg_get(__NC_PINWARN)) return;
+    if (!__zq_cfg_get(__NC_PINWARN)) return;
     ps = __na_get_pin_snap();
     if (!ps || !ps->n) return;
     dist_lim = __zq_cfg_get(__NC_PINDIST);
@@ -1710,10 +1710,10 @@ static void __zq_throw_paint(struct iosys_map *map,
     const u32 *mvp;
     int ti, k;
     u32 sw, sh;
-    if (!__na_get_throw_snap) return;
+    if (0) return;
     ts = __na_get_throw_snap();
     if (!ts || !ts->n) return;
-    mvp = __na_get_mvp ? __na_get_mvp() : NULL;
+    mvp = __na_get_mvp();
     sw = fb->width; sh = fb->height;
     for (ti = 0; ti < (int)ts->n && ti < NOVA_THROW_MAX; ti++) {
         const struct nova_throw_item *it = &ts->item[ti];
@@ -1949,7 +1949,7 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
      * (cfg 19) +       (cfg 20) +      (21/22) +      (cfg 18).
      *     __na_get_world_snap()   nova_aim.c    access_process_vm   ,
      *    /   /hook. */
-    if (__zq_cfg_get(15) && __na_game_id && __na_game_id() == 2) {
+    if (__zq_cfg_get(15) && __na_game_id() == 2) {
         struct nova_world_snap *w;
         s32 r = __zq_hok_radar_r;
         s32 rng = __zq_hok_radar_range;
@@ -1964,7 +1964,7 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
             __zq_radar_ring(map, fb, cx2, cy2, (u32)r,
                             __zq_pixel(0xff19f0c8, fourcc));
             __zq_circle(map, fb, cx2, cy2, 3, self_dot);
-            w = __na_get_world_snap ? __na_get_world_snap() : NULL;
+            w = __na_get_world_snap();
             if (w && __zq_cfg_get(16)) {
                 u32 ei, ne = READ_ONCE(w->n);
                 u32 faction_on = __zq_cfg_get(17);
@@ -1991,7 +1991,7 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
              *      __na_gt()     ,    CD       CD   . */
             if (__zq_cfg_get(18)) {
                 int nt = 0, ti, nv = 0, nc = 0, hp = 0;
-                struct nova_target *tg = __na_gt ? __na_gt(&nt) : NULL;
+                struct nova_target *tg = __na_gt(&nt);
                 u32 sc = __zq_pixel(0xff19f0c8, fourcc);
                 if (tg) {
                     for (ti = 0; ti < nt; ti++) {
@@ -2021,7 +2021,7 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
     {
         char url[96];
         int ulen = 0;
-        if (__nh_get_url)
+        if (1)
             ulen = __nh_get_url(url, sizeof(url));
         if (ulen > 0) {
             u32 uc = __zq_pixel(0xff19f0c8, fourcc);
@@ -2031,7 +2031,7 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
     }
 
     /*    self      (             ) */
-    if (__na_get_world_snap) {
+    if (1) {
         local = __na_get_world_snap();
         if (local) { lsx = READ_ONCE(local->self_x); lsy = READ_ONCE(local->self_y); }
     }
@@ -2452,11 +2452,11 @@ static bool __zq_touch_group_sub(int x, int y, int dy)
         __zq_cfg_set(cid, nv);
         if (nv) {
             if (cid == 41) {
-                if (__na_lc_att_set_mode && !__na_lc_att_mode())
+                if (!__na_lc_att_mode())
                     __na_lc_att_set_mode(1);
                 WRITE_ONCE(__zq_sub, __ZQ_SUB_ATT);
             } else {
-                if (__na_lc_ammo_set_mode && !__na_lc_ammo_mode())
+                if (!__na_lc_ammo_mode())
                     __na_lc_ammo_set_mode(1);
                 WRITE_ONCE(__zq_sub, __ZQ_SUB_AMMO);
             }
@@ -2465,11 +2465,11 @@ static bool __zq_touch_group_sub(int x, int y, int dy)
         } else {
             WRITE_ONCE(__zq_sub, __ZQ_SUB_NONE);
             if (cid == 41) {
-                if (__na_lc_att_set_mode) __na_lc_att_set_mode(0);
-                if (__na_lc_att_select_all) __na_lc_att_select_all();
+                if (1) __na_lc_att_set_mode(0);
+                if (1) __na_lc_att_select_all();
             } else {
-                if (__na_lc_ammo_set_mode) __na_lc_ammo_set_mode(0);
-                if (__na_lc_ammo_select_all) __na_lc_ammo_select_all();
+                if (1) __na_lc_ammo_set_mode(0);
+                if (1) __na_lc_ammo_select_all();
             }
         }
         return true;
@@ -2481,9 +2481,9 @@ static bool __zq_touch_group_sub(int x, int y, int dy)
         __zq_cfg_set(cid, nv);
         if (cid == 5 || cid == 87) {
             __zq_cfg_set(5, nv); __zq_cfg_set(87, nv);
-            if (__nh_set_enabled) __nh_set_enabled(nv);
-        } else if (cid == 12 && __na_set_aim_en) __na_set_aim_en(nv);
-        else if (cid == 13 && __na_set_recoil_en) __na_set_recoil_en(nv);
+            if (1) __nh_set_enabled(nv);
+        } else if (cid == 12) __na_set_aim_en(nv);
+        else if (cid == 13) __na_set_recoil_en(nv);
         else if (cid == 40 && nv) {
             __na_lc_att_select_all(); __na_lc_ammo_select_all();
         } else if (cid == 62 || cid == 63)
@@ -2637,9 +2637,9 @@ static void __zq_palette_pick(u32 x, u32 y)
                 int lk = (cmode == 2);
                 if (max & 0x80000000u) {
                     u32 k, n = max & 0x7fffffffu;
-                    for (k = 0; k < n && __ncfg_vv_custom_set_color; k++)
+                    for (k = 0; k < n; k++)
                         __ncfg_vv_custom_set_color(lk, k, i);
-                } else if (max && __ncfg_vv_custom_set_color)
+                } else if (max)
                     __ncfg_vv_custom_set_color(lk, max - 1, i);
             } else __zq_cfg_set(cid, (s32)i);
             __zq_vv_set_msg("COLOR SET");
@@ -2668,9 +2668,9 @@ static void __zq_palette_pick(u32 x, u32 y)
         int lk = (cmode == 2);
         if (max & 0x80000000u) {
             u32 k, n = max & 0x7fffffffu;
-            for (k = 0; k < n && __ncfg_vv_custom_set_color; k++)
+            for (k = 0; k < n; k++)
                 __ncfg_vv_custom_set_color(lk, k, best);
-        } else if (max && __ncfg_vv_custom_set_color)
+        } else if (max)
             __ncfg_vv_custom_set_color(lk, max - 1, best);
     } else __zq_cfg_set(cid, (s32)best);
     __zq_vv_set_msg("COLOR SET");
@@ -2830,7 +2830,7 @@ static void __zq_vv_paint_sub(struct iosys_map *map,
         if (vis > 28) vis = 28;
         for (r = 0; r < vis; r++) {
             u32 idx = vscroll + r, c = r / 14, row = r % 14;
-            u32 col = __ncfg_vv_custom_color ? __ncfg_vv_custom_color(lk, idx) : 0;
+            u32 col = __ncfg_vv_custom_color(lk, idx);
             cx = sx + c * sw;
             if (__ncfg_palette && col < NOVA_PALETTE_N)
                 __zq_vv_row(map, fb, fourcc, cx, sy + row * sh, sw - 4,
@@ -3030,11 +3030,11 @@ static bool __zq_vv_touch_sub(int x, int y, int dy)
             if ((u32)x >= __ZQ_PANEL_X + 130 && (u32)x < __ZQ_PANEL_X + 240)
                 WRITE_ONCE(__zq_vv_sub_id, 0);
             else if ((u32)x >= __ZQ_PANEL_X + 290 && (u32)x < __ZQ_PANEL_X + 380) {
-                if (__ncfg_vv_custom_load) __ncfg_vv_custom_load();
+                if (1) __ncfg_vv_custom_load();
                 __zq_vv_set_msg("LIST REFRESHED");
             } else if ((u32)x >= __ZQ_PANEL_X + 380) {
                 /* open palette for current visible row's color (or all-rows batch) */
-                u32 col = (max && __ncfg_vv_custom_color)
+                u32 col = (max)
                           ? __ncfg_vv_custom_color(lk, READ_ONCE(__zq_vv_sub_scroll)) : 0;
                 if (col >= NOVA_PALETTE_N) col = 0;
                 WRITE_ONCE(__zq_palette_custom_lk, lk ? 2u : 1u);
@@ -3061,7 +3061,7 @@ static bool __zq_vv_touch_sub(int x, int y, int dy)
         idx = scroll + c * 14 + r;
         if (idx >= max) return false;
         if ((u32)x >= sx + c * sw + sw - 44) {
-            u32 col = (__ncfg_vv_custom_color && idx < max)
+            u32 col = (idx < max)
                       ? __ncfg_vv_custom_color(lk, idx) : 0;
             if (col >= NOVA_PALETTE_N) col = 0;
             WRITE_ONCE(__zq_palette_custom_lk, lk ? 2u : 1u);
@@ -3070,7 +3070,7 @@ static bool __zq_vv_touch_sub(int x, int y, int dy)
             WRITE_ONCE(__zq_palette_open, 1);
             return true;
         }
-        if (__ncfg_vv_custom_toggle) __ncfg_vv_custom_toggle(lk, idx);
+        if (1) __ncfg_vv_custom_toggle(lk, idx);
         return true;
     }
     if (sub >= __ZQ_VV_STYLE_SUB_BEGIN) {
@@ -3109,7 +3109,7 @@ static bool __zq_vv_touch_sub(int x, int y, int dy)
             return true;
         }
         if ((u32)y >= __ZQ_PANEL_Y && (u32)x >= __ZQ_PANEL_X + 290) {
-            if (__ncfg_vv_sub_all) {
+            if (1) {
                 __ncfg_vv_sub_all(sub - 1, 1);
                 __zq_vv_set_msg("SUB ALL ON");
             }
@@ -3124,7 +3124,7 @@ static bool __zq_vv_touch_sub(int x, int y, int dy)
     if (r >= 14) return false;
     idx = scroll + c * 14 + r;
     if (idx >= n) return false;
-    if (__ncfg_vv_sub_toggle)
+    if (1)
         __ncfg_vv_sub_toggle(sub - 1, tab[idx].bit);
     return true;
 }
@@ -3201,7 +3201,7 @@ static bool __zq_vv_touch(int x, int y, int dy)
             return true;
         }
         if (id == __NC_VV_G_CSTM_LOOT || id == __NC_VV_G_CSTM_LOCK) {
-            if (__ncfg_vv_custom_load) __ncfg_vv_custom_load();
+            if (1) __ncfg_vv_custom_load();
             WRITE_ONCE(__zq_vv_sub_id, id == __NC_VV_G_CSTM_LOOT ? 7 : 8);
             WRITE_ONCE(__zq_vv_sub_scroll, 0);
             return true;
@@ -3211,24 +3211,23 @@ static bool __zq_vv_touch(int x, int y, int dy)
             return true;
         }
         if (id == __NC_VV_CFG_VERIFY) {
-            __zq_vv_set_msg((__ncfg_vv_status &&
-                             __ncfg_vv_status(__NC_VV_ST_CRC)) ? "CRC OK" : "CRC FAIL");
+            __zq_vv_set_msg((__ncfg_vv_status(__NC_VV_ST_CRC)) ? "CRC OK" : "CRC FAIL");
             return true;
         }
         if (id == __NC_VV_CFG_RELOAD) {
-            if (__ncfg_load)
+            if (1)
             __ncfg_load();
             __zq_vv_set_msg("CFG RELOADED");
             return true;
         }
         if (id == __NC_VV_CFG_SAVE) {
-            if (__ncfg_save)
+            if (1)
             __ncfg_save();
             __zq_vv_set_msg("CFG SAVED");
             return true;
         }
         if (id == __NC_VV_CFG_RESET) {
-            if (__ncfg_reset_defaults)
+            if (1)
             __ncfg_reset_defaults();
             __zq_vv_set_msg("CFG RESET");
             return true;
@@ -3249,8 +3248,8 @@ static bool __zq_vv_touch(int x, int y, int dy)
         }
         if (id == __NC_VV_CSTM_SHOW) {
             char buf[24];
-            u32 n = __ncfg_vv_custom_count ? __ncfg_vv_custom_count(0) : 0;
-            if (n && __ncfg_vv_custom_get)
+            u32 n = __ncfg_vv_custom_count(0);
+            if (n)
                 __ncfg_vv_custom_get((__zq_vv_loot_cur % n), 0, buf, sizeof(buf));
             else
                 __zq_vv_set_msg("CSTM EMPTY");
@@ -3260,20 +3259,20 @@ static bool __zq_vv_touch(int x, int y, int dy)
         if (id == __NC_VV_CSTM_ADD) {
             const char *s = __zq_vv_loot_pool[__zq_vv_loot_cur %
                             (sizeof(__zq_vv_loot_pool) / sizeof(__zq_vv_loot_pool[0]))];
-            if (__ncfg_vv_custom_add && __ncfg_vv_custom_add(s))
+            if (__ncfg_vv_custom_add(s))
                 __zq_vv_set_msg("CSTM ADDED");
             __zq_vv_loot_cur++;
             return true;
         }
         if (id == __NC_VV_CSTM_DEL) {
-            if (__ncfg_vv_custom_del) __ncfg_vv_custom_del(0);
+            if (1) __ncfg_vv_custom_del(0);
             __zq_vv_set_msg("CSTM DEL");
             return true;
         }
         if (id == __NC_VV_CSTM_CLADD) {
             const char *s = __zq_vv_class_pool[__zq_vv_class_cur %
                             (sizeof(__zq_vv_class_pool) / sizeof(__zq_vv_class_pool[0]))];
-            if (__ncfg_custom_class_add && __ncfg_custom_class_add(s))
+            if (__ncfg_custom_class_add(s))
                 __zq_vv_set_msg("CLASS ADDED");
             __zq_vv_class_cur++;
             return true;
@@ -3285,9 +3284,9 @@ static bool __zq_vv_touch(int x, int y, int dy)
         }
         if (id == __NC_VV_CSTM_CLEAR) {
             u32 n, m;
-            n = __ncfg_vv_custom_count ? __ncfg_vv_custom_count(0) : 0;
-            while (n-- && __ncfg_vv_custom_del) __ncfg_vv_custom_del(0);
-            m = __ncfg_vv_custom_count ? __ncfg_vv_custom_count(1) : 0;
+            n = __ncfg_vv_custom_count(0);
+            while (n--) __ncfg_vv_custom_del(0);
+            m = __ncfg_vv_custom_count(1);
             while (m--) __ncfg_custom_class_del(0);
             __zq_vv_set_msg("CSTM CLEARED");
             return true;
@@ -3338,8 +3337,8 @@ static bool __zq_vv_touch(int x, int y, int dy)
     } else {
         s32 nv = __zq_cfg_get(it->cfg_id) ? 0 : 1;
         __zq_cfg_set(it->cfg_id, nv);
-        if (it->cfg_id == 12 && __na_set_aim_en) __na_set_aim_en(nv);
-        else if (it->cfg_id == 13 && __na_set_recoil_en) __na_set_recoil_en(nv);
+        if (it->cfg_id == 12) __na_set_aim_en(nv);
+        else if (it->cfg_id == 13) __na_set_recoil_en(nv);
     }
     return true;
 }
@@ -3471,7 +3470,7 @@ after_menu:
     /* ---- ESP features: each gated by its OWN cfg id (no duds) ---- */
     {
         int nt = 0;
-        struct nova_target *tg = __na_gt ? __na_gt(&nt) : NULL;
+        struct nova_target *tg = __na_gt(&nt);
         if (tg && nt > 0) {
             int ti, ei;
             for (ti = 0; ti < nt; ti++) {
@@ -3630,7 +3629,7 @@ after_menu:
     }
 
     /* ---- VV      (cfg40    ; cfg41/42 +       ) ---- */
-    if (__na_get_loot_snap && __na_lc_should_draw && __zq_cfg_get(40)) {
+    if (__zq_cfg_get(40)) {
         struct nova_loot_snap *ls = __na_get_loot_snap();
         if (ls && ls->n > 0) {
             int li, pass;
@@ -3708,7 +3707,7 @@ after_menu:
     }
 
     /* v4         (   /   /   /  /   ,        ) */
-    if (__zq_cfg_get(__NC_RLIST) && __na_get_loot_snap)
+    if (__zq_cfg_get(__NC_RLIST))
         __zq_rare_list_paint(&map[0], fb, fourcc);
 
     /* v5         :     ,       /    ,      */
@@ -3779,7 +3778,7 @@ after_menu:
     }
 
     /* v3   :    /     /         (    cfg   ,      ) */
-    if (__ncfg_get_val && __ncfg_get_val(__NC_VEH) && __na_get_vehicle_snap) {
+    if (__ncfg_get_val && __ncfg_get_val(__NC_VEH)) {
         struct nova_vehicle_snap *vs = __na_get_vehicle_snap();
         if (vs && vs->n > 0) {
             s32 cx = (s32)(fb->width / 2), cy = (s32)(fb->height / 2);
@@ -3804,7 +3803,7 @@ after_menu:
             }
         }
     }
-    if (__ncfg_get_val && __ncfg_get_val(__NC_ZONE) && __na_get_zone_snap) {
+    if (__ncfg_get_val && __ncfg_get_val(__NC_ZONE)) {
         struct nova_zone_snap *zs = __na_get_zone_snap();
         if (zs && zs->n > 0) {
             int zi;
@@ -3819,7 +3818,7 @@ after_menu:
             }
         }
     }
-    if (__ncfg_get_val && __na_get_extra_snap) {
+    if (__ncfg_get_val) {
         struct nova_extra_snap *ex = __na_get_extra_snap();
         if (ex && (__ncfg_get_val(__NC_AOPEN) || __ncfg_get_val(__NC_GCROSS))) {
             u32 ty = 34;
@@ -3859,7 +3858,7 @@ static void __zq_avtr_paint_late(struct iosys_map *map,
     u32 head = __zq_pixel(0xffe8e8e8, fourcc);
     u32 body = __zq_pixel(0xff909090, fourcc);
 
-    if (!__zq_avtr_on || !__na_gt)
+    if (!__zq_avtr_on)
         return;
     tg = __na_gt(NULL);
     if (!tg)
@@ -4013,11 +4012,11 @@ static void __zq_rearm(void)
     WRITE_ONCE(__zq_en, 1);
     /* game restart: re-push panel switch states into the producers so the
      * UI stays the single source of truth (aim driver clears on game death). */
-    if (__na_set_aim_en)
+    if (1)
         __na_set_aim_en(__zq_cfg_get(12) ? 1 : 0);
-    if (__na_set_recoil_en)
+    if (1)
         __na_set_recoil_en(__zq_cfg_get(13) ? 1 : 0);
-    if (__nh_set_enabled)
+    if (1)
         __nh_set_enabled(__zq_cfg_get(5) ? 1 : 0);
 }
 
@@ -4195,7 +4194,7 @@ static void __zq_avtr_build(int sx, int sy)
     int cnt = 0, i, n = 0;
 
     __zq_avtr_clear();
-    if (!__zq_cfg_get(35) || !__na_gt)
+    if (!__zq_cfg_get(35))
         return;
     tg = __na_gt(&cnt);
     if (!tg || cnt <= 0)
@@ -4250,7 +4249,7 @@ static void __zq_avtr_move(int raw_x, int raw_y)
     struct nova_target *tg;
     int x = raw_x, y = raw_y, slot;
 
-    if (!__zq_avtr_on || !__na_gt)
+    if (!__zq_avtr_on)
         return;
     __zq_map_touch(&x, &y);
     slot = __zq_avtr_hit(x, y);
@@ -4498,8 +4497,7 @@ static void __zq_touch_down_mark(void)
     __zq_moba_gesture = 0;
     __zq_moba_skill = -1;
     __zq_avtr_clear();
-    if (__na_moba_enabled && __na_moba_enabled() &&
-        __na_moba_snap && __ni_moba_press && __na_moba_skill_allowed) {
+    if (__na_moba_enabled()) {
         int ex = x, ey = y, s;
         int in_menu = READ_ONCE(__zq_menu_open) &&
                       (u32)x >= __ZQ_PANEL_X &&
@@ -4631,14 +4629,14 @@ static bool __zq_on_touch_up(void)
             /* SHARE(cfg5/87)   :      IPv6 peer +     */
             __zq_cfg_set(5, nv);
             __zq_cfg_set(87, nv);
-            if (__nh_set_enabled) __nh_set_enabled(nv);
+            if (1) __nh_set_enabled(nv);
         }
-        else if (cid == 30 && __na_set_moba_aim) {
+        else if (cid == 30) {
             __na_set_moba_aim(nv);           /* MAIM -> MOBA        */
             if (!nv) __zq_avtr_clear();
-        } else if (cid == __NC_HOKGT && __na_set_moba_vis_gate) {
+        } else if (cid == __NC_HOKGT) {
             __na_set_moba_vis_gate(nv);      /* real-vis-only skill gate */
-        } else if (cid >= 31 && cid <= 34 && __na_set_moba_skills) {
+        } else if (cid >= 31 && cid <= 34) {
             /* 1/2/3/4        ->    mask   aim.c */
             u32 mask = READ_ONCE(__zq_moba_skills_mask);
             if (nv) mask |=  (1u << (cid - 31));
@@ -4646,9 +4644,9 @@ static bool __zq_on_touch_up(void)
             WRITE_ONCE(__zq_moba_skills_mask, mask);
             __na_set_moba_skills(mask);
         }
-        else if (cid == 12 && __na_set_aim_en)
+        else if (cid == 12)
             __na_set_aim_en(nv);             /* FPS AIM -> aim.c real switch */
-        else if (cid == 13 && __na_set_recoil_en)
+        else if (cid == 13)
             __na_set_recoil_en(nv);          /* FPS REC -> aim.c real switch */
         else if (cid == 23)
             WRITE_ONCE(__zq_swallow_en, nv); /* PEN ->         */
@@ -4873,7 +4871,7 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
             if (__zq_moba_gesture) {
                 __zq_moba_gesture = 0;
                 __zq_avtr_clear();
-                if (__ni_moba_release)
+                if (1)
                     __ni_moba_release();    /*                    */
                 return true;                /*       ,           */
             }
@@ -4903,7 +4901,7 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
                 if (__zq_moba_gesture) {
                     __zq_moba_gesture = 0;
                     __zq_avtr_clear();
-                    if (__ni_moba_release)
+                    if (1)
                         __ni_moba_release(); /*                    */
                     return true;
                 }

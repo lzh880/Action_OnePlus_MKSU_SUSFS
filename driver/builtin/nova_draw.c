@@ -2154,7 +2154,7 @@ static int __zq_sub_selected(u32 sub, u32 idx)
     return sub == __ZQ_SUB_AMMO ? __na_lc_ammo_selected(e->item_id)
                                 : __na_lc_att_selected(e->item_id);
 }
-static void __zq_loot_paint_sub(struct iosys_map *map,
+static void __maybe_unused __zq_loot_paint_sub(struct iosys_map *map,
                                 const struct drm_framebuffer *fb, u32 fourcc)
 {
     u32 sub = READ_ONCE(__zq_sub);
@@ -2201,7 +2201,7 @@ static void __zq_loot_paint_sub(struct iosys_map *map,
     __zq_draw_menu_label(map, fb, __ZQ_PANEL_X + 38,
                          __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "页 上下滑", sub_clr);
 }
-static bool __zq_loot_touch_sub(int x, int y, int dy)
+static bool __maybe_unused __zq_loot_touch_sub(int x, int y, int dy)
 {
     u32 sub = READ_ONCE(__zq_sub);
     u32 scroll = READ_ONCE(__zq_sub_scroll);
@@ -2344,7 +2344,7 @@ static const struct __zq_widget *__zq_group_widget(u32 sub, u32 idx)
     return NULL;
 }
 
-static void __zq_paint_group_sub(struct iosys_map *map,
+static void __maybe_unused __zq_paint_group_sub(struct iosys_map *map,
                                  const struct drm_framebuffer *fb, u32 fourcc)
 {
     u32 sub = READ_ONCE(__zq_sub);
@@ -2408,7 +2408,7 @@ static void __zq_paint_group_sub(struct iosys_map *map,
                          __ZQ_PANEL_Y + __ZQ_PANEL_H - 14, "页 上下滑", sub2);
 }
 
-static bool __zq_touch_group_sub(int x, int y, int dy)
+static bool __maybe_unused __zq_touch_group_sub(int x, int y, int dy)
 {
     u32 sub = READ_ONCE(__zq_sub);
     u32 scroll = READ_ONCE(__zq_sub_scroll);
@@ -3399,7 +3399,7 @@ static void __zq_paint_fb(struct drm_framebuffer *fb)
     if (READ_ONCE(__zq_menu_open)) {
         u32 page = READ_ONCE(__zq_page) % __VV_RAILS;
         u32 scroll = READ_ONCE(__zq_scroll), mx;
-        int gid = __na_game_id ? __na_game_id() : 1;
+        int gid = __na_game_id();
         /* gid==1 uses VV 8-rail x 3-card layout; other games keep original */
         if (gid == 1) {
             mx = __vv_max_scroll(page);
@@ -3764,7 +3764,7 @@ after_menu:
 
     /*     +       (      gid=1) */
     {
-        int gid = __na_game_id ? __na_game_id() : 1;
+        int gid = __na_game_id();
         if (gid == 1) {
             if (__ncfg_get_val && __ncfg_get_val(__NC_ISLAND))
                 __zq_island_paint(&map[0], fb, fourcc);
@@ -4316,7 +4316,6 @@ static void __zq_sld_geom(u32 cw, u32 *bx, u32 *bw)
 static const struct __zq_widget *__zq_sld_hit(int x, int y, u32 *bx, u32 *bw)
 {
     u32 c, r, cx, cy, ox, ow, scroll, rows;
-    (void)__na_game_id;
     const struct __zq_widget *w = NULL;
     u32 sub = READ_ONCE(__zq_sub);
     if (!READ_ONCE(__zq_menu_open)) return NULL;

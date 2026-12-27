@@ -948,6 +948,8 @@ static void __zq_hok_status(struct iosys_map *map,
  * __na_set_drm_vis() so MOBA skills refuse to fire on ESP-only targets.
  * Enemy CDs (1/2/3/4, summoner, active/passive equipment) are drawn only
  * when real dumped offsets are present; -1 => "--" (never fabricated). */
+static u32 __zq_fbits_to_px(const void *p);
+
 static void __zq_hok_cd_paint(struct iosys_map *map,
                               const struct drm_framebuffer *fb, u32 fourcc)
 {

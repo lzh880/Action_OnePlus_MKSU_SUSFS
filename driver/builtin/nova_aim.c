@@ -127,6 +127,7 @@
 #define __NA_SHAKE_PITCH_Q 39322 /* 0.6 coupling */
 #define __NA_HIT_LO_Q    26214   /* 0.40 */
 #define __NA_HIT_HI_Q    42598   /* 0.65 */
+#define __NA_SOFTLK_EN   1       /* soft lock mode: 0=fast 1=soft(slow+accurate) 2=steady */
 #define __NA_GYRO_MAX_Q  570163  /* 8.7 rad/s clamp,     per device */
 #define __NA_SIGN_ONE_Q  __NA_Q_ONE
 #define __NA_EPS_Q       7       /* 1e-4 */
@@ -280,6 +281,10 @@ static u32 __maybe_unused __na_auto_att_n; /*        (       ) */
 static struct __na_curve __na_auto_curve; /*            */
 static u32      __na_auto_curve_ok;
 static s32      __na_gyro_gain_q = 26214; /*            Q16 (0.4   ) */
+/* VV recoil cfg consumers (pure in-kernel input/algorithm, no game-memory decrypt). */
+static u32      __na_vv_antirec_prev;
+static u32      __na_vv_gyro_prev;
+static u32      __na_vv_mask_prev;
 
 /* loop control */
 static u32 __maybe_unused __na_ready = 1;
@@ -946,6 +951,9 @@ static u32 __na_hash_str(const char *s)
 /*      (        /           ) */
 static u64 __na_rd64(unsigned long addr);
 static u32 __na_rd32(unsigned long addr);
+static u32 __na_rdf(unsigned long addr);
+static u32 __na_ldf(const void *p);
+static void __na_name_utf16(u64 strptr, char *out, int cap);
 static int __na_weapon_is_sniper(const char *w);
 static int __na_weapon_is_shotgun(const char *w);
 
@@ -1027,6 +1035,144 @@ static void __na_auto_select_curve(const char *w)
     __na_auto_curve = c;
     __na_auto_curve_ok = 1;
 }
+
+/* ==================================================================
+ * Auto weapon+attachment recoil lock (Dad 2026-12-27 m01265):
+ * "every weapon converges to one point (<=3 dots) regardless of recoil"
+ * Closed-loop on the REAL camera rotation (UE4 FCameraCacheEntry):
+ *   +0..+8  FVector Location, +12 TimeStamp, +16 Pitch, +20 Yaw, +24 Roll
+ * read via kernel access_process_vm (__na_rm), zero game-memory decrypt.
+ * PI controller drives the residual angle back to <= 3 screen dots,
+ * with per-weapon learned gain so every gun converges to the same point.
+ * ================================================================== */
+#define __NA_LOCK_DOTS        3       /* target residual (screen dots) */
+#define __NA_LOCK_KP          16384   /* 0.25 Q16 */
+#define __NA_LOCK_KI          2048    /* 0.03125 Q16 */
+#define __NA_LOCK_GAIN_MIN    16384   /* 0.25 Q16 */
+#define __NA_LOCK_GAIN_MAX    262144  /* 4.00 Q16 */
+#define __NA_LOCK_SLOTS       64
+#define __NA_LOCK_MANUAL_Q    (327680) /* 5.0 deg Q16: > = player flick, rebase */
+
+static s32  __na_lock_base_p, __na_lock_base_y;
+static u32  __na_lock_has_base;
+static s32  __na_lock_int_p, __na_lock_int_y;
+static s32  __na_lock_gain = 65536;   /* 1.0 Q16 */
+static u32  __na_lock_wpn_sig;
+static s32  __na_lock_gains[__NA_LOCK_SLOTS];
+static u32  __na_lock_learned[__NA_LOCK_SLOTS];
+static u64  __na_lock_cam_addr;
+static u32  __na_lock_idle;
+
+/* tolerance in Q16 degrees = 3 screen dots at current horizontal FOV */
+static s32 __na_lock_tol(void)
+{
+    s32 hfov = __na_f2q(__na_ldf(&__na_off.hfov_deg));
+    u32 w = __na_off.screen_w ? __na_off.screen_w : 1272u;
+    s32 t;
+    if (hfov <= 0 || hfov > (90 << 16))
+        hfov = 90 << 16;              /* 90 deg fallback */
+    t = (__NA_LOCK_DOTS * hfov) / (s32)w;
+    if (t < 4096) t = 4096;           /* >= 0.0625 deg */
+    if (t > 65536) t = 65536;
+    return t;
+}
+
+static int __na_lock_cam_rot(s32 *pitch, s32 *yaw)
+{
+    u64 cam = READ_ONCE(__na_lock_cam_addr);
+    if (!cam || !__na_off.CameraCachePrivate)
+        return 0;
+    *pitch = __na_f2q(__na_rdf((unsigned long)(cam + 16)));
+    *yaw   = __na_f2q(__na_rdf((unsigned long)(cam + 20)));
+    return 1;
+}
+
+static void __na_lock_reset(u32 sig)
+{
+    __na_lock_has_base = 0;
+    __na_lock_int_p = 0;
+    __na_lock_int_y = 0;
+    __na_lock_idle = 0;
+    if (sig && sig != __na_lock_wpn_sig) {
+        u32 slot = sig & (__NA_LOCK_SLOTS - 1);
+        if (__na_lock_learned[slot])
+            __na_lock_gain = __na_lock_gains[slot];
+        else
+            __na_lock_gain = 65536;
+        __na_lock_wpn_sig = sig;
+    }
+}
+
+/* feed-forward curve scaled by learned gain + PI closed-loop correction.
+ * rp/ry are Q16 degrees, same unit as __na_recoil_comp output. */
+static void __na_lock_apply(const struct __na_curve *curve, s32 *rp, s32 *ry)
+{
+    s32 cp, cy, ep, ey, tol, ip_max, ff_p = 0, ff_y = 0;
+    u32 sig = __na_auto_wpn_sig ? __na_auto_wpn_sig
+            : (__na_hash_str(__na_auto_curve_ok ? "AUTO" : "BASE") ^
+               __na_att_recoil_scale());
+    if (!__na_lock_cam_rot(&cp, &cy)) {
+        __na_lock_has_base = 0;
+        return;
+    }
+    tol = __na_lock_tol();
+    ip_max = tol * 8;
+    /* player deliberately flicked / switched weapon -> rebase, no fight */
+    if (!__na_lock_has_base || __na_lock_wpn_sig != sig) {
+        __na_lock_reset(sig);
+        __na_lock_base_p = cp;
+        __na_lock_base_y = cy;
+        __na_lock_has_base = 1;
+        return;
+    }
+    ep = cp - __na_lock_base_p;
+    ey = cy - __na_lock_base_y;
+    if (ep > __NA_LOCK_MANUAL_Q || ep < -__NA_LOCK_MANUAL_Q ||
+        ey > __NA_LOCK_MANUAL_Q || ey < -__NA_LOCK_MANUAL_Q) {
+        __na_lock_reset(sig);
+        __na_lock_base_p = cp;
+        __na_lock_base_y = cy;
+        __na_lock_has_base = 1;
+        return;
+    }
+    /* idle detection: camera steady for 8 ticks -> release, store gain */
+    if (ep > -tol && ep < tol && ey > -tol && ey < tol) {
+        if (++__na_lock_idle >= 8) {
+            u32 slot = __na_lock_wpn_sig & (__NA_LOCK_SLOTS - 1);
+            __na_lock_gains[slot] = __na_lock_gain;
+            __na_lock_learned[slot] = 1;
+            __na_lock_reset(0);
+            return;
+        }
+    } else {
+        __na_lock_idle = 0;
+    }
+    /* anti-windup integral */
+    __na_lock_int_p += ep;
+    __na_lock_int_y += ey;
+    if (__na_lock_int_p > ip_max) __na_lock_int_p = ip_max;
+    if (__na_lock_int_p < -ip_max) __na_lock_int_p = -ip_max;
+    if (__na_lock_int_y > ip_max) __na_lock_int_y = ip_max;
+    if (__na_lock_int_y < -ip_max) __na_lock_int_y = -ip_max;
+
+    /* learn gain from real recoil magnitude: strong recoil -> more feed-forward */
+    if (ep > tol) {
+        __na_lock_gain += __na_mul(ep, 4096);
+    } else if (ep < -tol) {
+        __na_lock_gain -= __na_mul(-ep, 4096);
+    }
+    if (__na_lock_gain < __NA_LOCK_GAIN_MIN) __na_lock_gain = __NA_LOCK_GAIN_MIN;
+    if (__na_lock_gain > __NA_LOCK_GAIN_MAX) __na_lock_gain = __NA_LOCK_GAIN_MAX;
+
+    __na_recoil_comp(curve, 1, &ff_p, &ff_y);
+    *rp = __na_mul(ff_p, __na_lock_gain)
+          - __na_mul(ep, __NA_LOCK_KP)
+          - __na_mul(__na_lock_int_p, __NA_LOCK_KI);
+    *ry = __na_mul(ff_y, __na_lock_gain)
+          - __na_mul(ey, __NA_LOCK_KP)
+          - __na_mul(__na_lock_int_y, __NA_LOCK_KI);
+}
+
 /*       :                    (   , 0.15..0.85 Q16) */
 static void __na_gyro_adapt(s32 err_yaw, s32 err_pitch)
 {
@@ -1053,6 +1199,21 @@ static void __na_new_target(s32 yaw, s32 pitch)
              __na_mul(__NA_HIT_HI_Q - __na_prof_hit, __na_randf());
     u32 ms = __na_prof_react +
              (u32)(((u64)__na_randf() * 60u) >> 16);
+    {
+        s32 mode = (__ncfg_get_val && __NA_SOFTLK_EN)
+                   ? __ncfg_get_val(__NC_SOFTLK) : 0;
+        if (__ncfg_get_val && __ncfg_get_val(__NC_HUMANHAND)) {
+            s32 hfov = __na_f2q(__na_ldf(&__na_off.hfov_deg));
+            mode = (hfov > 0 && hfov < (70 << 16)) ? 2 : 3; /* ADS: steady, hip: human hand */
+        }
+        if (mode == 1) {
+            hr = 42598 + __na_mul(22938, __na_randf()); /* 0.65..1.00 */
+            ms += 40;
+        } else if (mode >= 2) {
+            hr = 55706 + __na_mul(9830, __na_randf());  /* 0.85..1.00 */
+            ms += 80;
+        }
+    }
     __na_tgt_yaw = yaw;
     __na_tgt_pitch = pitch;
     __na_hit_ok = (__na_randf() < hr) ? 1u : 0u;
@@ -1069,22 +1230,75 @@ static void __na_human_update(s32 yaw_err, s32 pitch_err,
     dyaw = __na_clamp(__na_norm180(yaw_err), -__na_prof_step, __na_prof_step);
     dpit = __na_clamp(__na_norm180(pitch_err), -__na_prof_step, __na_prof_step);
     e = __NA_Q_ONE - __na_exp_neg(__na_mul(__na_prof_ease, __NA_DT_Q));
-    /*    (cfg127=0   ):         0.35,        0.4  ,
-     *         ;          . */
-    if (__ncfg_get_val && !__ncfg_get_val(__NC_SOFTLK)) {
-        e = __na_mul(e, 22938);                    /* 0.35 Q16 */
-        if (__na_prof_step > 26214) {              /* 0.40 Q16 */
-            dyaw = __na_clamp(dyaw, -__na_mul(__na_prof_step, 26214),
-                                    __na_mul(__na_prof_step, 26214));
-            dpit = __na_clamp(dpit, -__na_mul(__na_prof_step, 26214),
-                                    __na_mul(__na_prof_step, 26214));
+    sy = __na_mul(dyaw, e); sp = __na_mul(dpit, e);
+    shake = 0;
+    {
+        s32 mode = (__ncfg_get_val && __NA_SOFTLK_EN)
+                   ? __ncfg_get_val(__NC_SOFTLK) : 0;
+        if (__ncfg_get_val && __ncfg_get_val(__NC_HUMANHAND)) {
+            s32 hfov = __na_f2q(__na_ldf(&__na_off.hfov_deg));
+            mode = (hfov > 0 && hfov < (70 << 16)) ? 2 : 3; /* ADS: steady, hip: human hand */
+        }
+        if (mode == 0) {
+            /* fast / default: mild humanization */
+            e = __na_mul(e, 22938);                /* 0.35 Q16 */
+            if (__na_prof_step > 26214) {          /* 0.40 Q16 */
+                dyaw = __na_clamp(dyaw, -__na_mul(__na_prof_step, 26214),
+                                        __na_mul(__na_prof_step, 26214));
+                dpit = __na_clamp(dpit, -__na_mul(__na_prof_step, 26214),
+                                        __na_mul(__na_prof_step, 26214));
+            }
+            sy = __na_mul(dyaw, e); sp = __na_mul(dpit, e);
+            __na_aim_t += __NA_DT_Q;
+            shake = __na_mul(__na_sin(__na_mul(__na_aim_t, __NA_SHAKE_FQ_Q)),
+                             __NA_SHAKE_AMP_Q)
+                  + __na_mul(__na_randf() - __NA_Q_HALF, __NA_SHAKE_NOISE_Q);
+        } else if (mode == 1) {
+            /* soft lock: slow glide, tight final tracking, minimal jitter */
+            s32 cap = __na_mul(__na_prof_step, 19661); /* 0.30 step */
+            dyaw = __na_clamp(dyaw, -cap, cap);
+            dpit = __na_clamp(dpit, -cap, cap);
+            sy = __na_mul(dyaw, 13107);               /* 0.20 ease */
+            sp = __na_mul(dpit, 13107);
+            /* settle boost when already close: accurate, no overshoot */
+            if (yaw_err < 6554 && yaw_err > -6554 &&
+                pitch_err < 6554 && pitch_err > -6554) {
+                sy = __na_mul(__na_norm180(yaw_err), 16384);   /* 0.25 */
+                sp = __na_mul(__na_norm180(pitch_err), 16384);
+            }
+            shake = __na_mul(__na_randf() - __NA_Q_HALF, 1311); /* 0.02 deg */
+        } else if (mode == 3) {
+            /* human hand: slow curved glide, human reaction + micro-tremor,
+             * tightens when close so it tracks accurately without snapping */
+            s32 cap = __na_mul(__na_prof_step, 22938); /* 0.35 step */
+            dyaw = __na_clamp(dyaw, -cap, cap);
+            dpit = __na_clamp(dpit, -cap, cap);
+            sy = __na_mul(dyaw, 16384);                /* 0.25 ease */
+            sp = __na_mul(dpit, 16384);
+            if (yaw_err < 9830 && yaw_err > -9830 &&
+                pitch_err < 9830 && pitch_err > -9830) {
+                sy = __na_mul(__na_norm180(yaw_err), 19661); /* 0.30 hold */
+                sp = __na_mul(__na_norm180(pitch_err), 19661);
+            }
+            __na_aim_t += __NA_DT_Q;
+            shake = __na_mul(__na_sin(__na_mul(__na_aim_t, __NA_SHAKE_FQ_Q)),
+                             4588)                    /* 0.07 deg slow sway */
+                  + __na_mul(__na_randf() - __NA_Q_HALF, 2621); /* 0.04 deg tremor */
+        } else {
+            /* steady lock: even slower, near-zero jitter, dead-on hold */
+            s32 cap = __na_mul(__na_prof_step, 13107);  /* 0.20 step */
+            dyaw = __na_clamp(dyaw, -cap, cap);
+            dpit = __na_clamp(dpit, -cap, cap);
+            sy = __na_mul(dyaw, 9830);                  /* 0.15 ease */
+            sp = __na_mul(dpit, 9830);
+            if (yaw_err < 6554 && yaw_err > -6554 &&
+                pitch_err < 6554 && pitch_err > -6554) {
+                sy = __na_mul(__na_norm180(yaw_err), 19661);   /* 0.30 */
+                sp = __na_mul(__na_norm180(pitch_err), 19661);
+            }
+            shake = __na_mul(__na_randf() - __NA_Q_HALF, 655);  /* 0.01 deg */
         }
     }
-    sy = __na_mul(dyaw, e); sp = __na_mul(dpit, e);
-    __na_aim_t += __NA_DT_Q;
-    shake = __na_mul(__na_sin(__na_mul(__na_aim_t, __NA_SHAKE_FQ_Q)),
-                     __NA_SHAKE_AMP_Q)
-          + __na_mul(__na_randf() - __NA_Q_HALF, __NA_SHAKE_NOISE_Q);
     sy += shake; sp += __na_mul(shake, __NA_SHAKE_PITCH_Q);
     __na_cur_yaw   = __na_norm180(__na_cur_yaw + sy);
     __na_cur_pitch = __na_norm180(__na_cur_pitch + sp);
@@ -1486,6 +1700,7 @@ static void __na_scan_targets(void)
     if (!n || n > 4096) return;
 
     cam = __na_rd64((unsigned long)__na_off.CameraCachePrivate); /*     */
+    WRITE_ONCE(__na_lock_cam_addr, cam);  /* auto-recoil closed loop: real camera rotation */
     local_team = __na_rd32((unsigned long)(cam + __na_off.APawn_TeamID));
     /*         :       FVector Location (cam+0/4/8, IEEE754 float)
      * ->      (__na_f2q        >>16).        ,    x/y   
@@ -2151,7 +2366,12 @@ static void __na_pick_aim_target(void)
     s32 swq, shq, halfw, halfh;
     struct nova_target *tg = __na_gt(&cnt);
     struct nova_aim_profile *prof;
-    int scope = __ncfg_get_val(__NC_SCOPE) ? 1 : 0;
+    int scope;
+    /* auto-detect ADS/hip from current horizontal FOV: zoomed FOV -> scope profile */
+    {
+        s32 hfov = __na_f2q(__na_ldf(&__na_off.hfov_deg));
+        scope = (hfov > 0 && hfov < (70 << 16)) ? 1 : 0;
+    }
     int cover_hit = __ncfg_get_val(__NC_COVH) ? 1 : 0;
     int no_down = __ncfg_get_val(__NC_NODN) ? 1 : 0;
     s32 range_m, fov_px, fov_px2;
@@ -2224,6 +2444,18 @@ static void __na_pick_aim_target(void)
         vfov = __na_div(__na_mul(hfov, shq), swq);
         dx = cx - halfw;
         dy = cy - halfh;
+        {
+            /* aim part (cfg 164): 0=head 1=chest 2=legs 3=feet 4=nearest-center.
+             * Target box h (tg[i].h) shifts the aim point down from box center. */
+            s32 part = __ncfg_get_val ? __ncfg_get_val(164) : 4;
+            s32 bh = __na_f2q(__na_ldf(&tg[best].h));
+            s32 shift = 0;
+            if (part == 0)      shift = -__na_mul(bh, 16384); /* 1/4 up (head) */
+            else if (part == 1) shift = 0;                   /* center (chest) */
+            else if (part == 2) shift = __na_mul(bh, 19661); /* 0.30 down (legs) */
+            else if (part == 3) shift = __na_mul(bh, 32768); /* 0.50 down (feet) */
+            dy += shift;
+        }
         __na_new_target(__na_mul(__na_div(dx, swq), hfov),
                         -__na_mul(__na_div(dy, shq), vfov));
         /*   /       +     humanizer */
@@ -2327,7 +2559,9 @@ static void __na_tick(void)
         __ncfg_auto_init();
     /*        /          humanizer (        ) */
     {
-        struct nova_aim_profile *p = __ncfg_aim_prof(__ncfg_get_val(__NC_SCOPE) ? 1 : 0);
+        s32 hfov = __na_f2q(__na_ldf(&__na_off.hfov_deg));
+        struct nova_aim_profile *p =
+            __ncfg_aim_prof(hfov > 0 && hfov < (70 << 16) ? 1 : 0);
         __na_prof_ease = p->ease_k;
         __na_prof_step = p->max_step;
         __na_prof_hit  = p->hit_lo;
@@ -2401,26 +2635,92 @@ static void __na_tick(void)
             __na_auto_select_curve(lw);
         }
     }
-    if (__na_recoil_en) {
+    /* VV recoil consumers: 13 main + 236 antirec + 185 power + 124 gyro
+     * + 174 adapt + 196 speed + 197 step + 123 gyro assist.
+     * All in-kernel input/algorithm params, zero game-memory decrypt. */
+    if (__ncfg_get_val && (__ncfg_get_val(__NC_REC) || __ncfg_get_val(236))) {
+        u32 v_antirec = (u32)__ncfg_get_val(236);   /* home_antirec     */
+        u32 v_gyro    = (u32)__ncfg_get_val(124);   /* ordinary_gyro_recoil       */
+        u32 v_adapt   = (u32)__ncfg_get_val(174);   /* bow_adapt_gain       */
+        u32 v_pow     = (u32)__ncfg_get_val(185);   /* bow_gain      */
+        u32 v_spd     = (u32)__ncfg_get_val(196);   /* bow_speed    */
+        u32 v_step    = (u32)__ncfg_get_val(197);   /* bow_step    */
+        u32 v_gyro_en = (u32)__ncfg_get_val(123);   /* ordinary_gyro_preset       */
+        u32 v_mask    = (u32)__ncfg_get_val(125);   /* gyro_mask        */
+        u32 rec_on = __na_recoil_en || v_antirec;
+        struct __na_curve cur;
+        /*      0..100          Q16      */
+        if (v_gyro  > 100u) v_gyro  = 100u;
+        if (v_adapt > 100u) v_adapt = 100u;
+        if (v_pow   > 100u) v_pow   = 100u;
+        if (v_spd   > 100u) v_spd   = 100u;
+        if (v_step  > 100u) v_step  = 100u;
+        if (v_antirec != __na_vv_antirec_prev ||
+            v_gyro != __na_vv_gyro_prev || v_mask != __na_vv_mask_prev) {
+            __na_vv_antirec_prev = v_antirec;
+            __na_vv_gyro_prev = v_gyro;
+            __na_vv_mask_prev = v_mask;
+            /* 0 =         0.4 Q16 >0 = 0..100     0.15..0.85 Q16 */
+            __na_gyro_gain_q = v_gyro
+                ? (9830 + (s32)((v_gyro * 45706u) / 100u)) : 26214;
+        }
+        if (v_mask)
+            __na_gyro_adapt(ay, ap);
+        if (rec_on) {
+            if (__ncfg_get_val(__NC_AWEAPON) && __na_auto_curve_ok && !__na_use_custom)
+                cur = __na_auto_curve;
+            else
+                cur = *(__na_use_custom ? &__na_custom : __na_curve_get(__na_weapon_id));
+            if (v_pow) {
+                s32 m = 32768 + (s32)((v_pow * 32768u) / 100u); /* 0.5..1.5 Q16 */
+                cur.a = __na_mul(cur.a, m);
+                cur.b = __na_mul(cur.b, m);
+                cur.c = __na_mul(cur.c, m);
+            }
+            if (__ncfg_get_val && __ncfg_get_val(__NC_AWEAPON))
+                __na_lock_apply(&cur, &rp, &ry);  /* auto weapon+attachment closed-loop lock <=3 dots */
+            else
+                __na_recoil_comp(&cur, (int)__na_shot_index, &rp, &ry);
+            if (v_spd || v_step) {
+                s32 m = __NA_Q_ONE;
+                if (v_spd)  m = __na_mul(m, 32768 + (s32)((v_spd  * 32768u) / 100u));
+                if (v_step) m = __na_mul(m, 32768 + (s32)((v_step * 32768u) / 100u));
+                rp = __na_mul(rp, m);
+                ry = __na_mul(ry, m);
+            }
+        }
+        if (v_gyro_en || v_adapt || (__ncfg_get_val && __ncfg_get_val(__NC_GYRO))) {
+            s32 g = __na_gyro_gain_q;
+            if (v_adapt) g = 9830 + (s32)((v_adapt * 45706u) / 100u);
+            else if (__ncfg_get_val && __ncfg_get_val(__NC_GYRO))
+                g = __na_mul(g, __ncfg_get_val(__NC_GYRO_GAIN) << 10);
+            if (g > 65536) g = 65536;
+            rp = __na_mul(rp, (__NA_Q_ONE - (g >> 2)));
+            ry = __na_mul(ry, (__NA_Q_ONE - (g >> 2)));
+        }
+    } else if (__na_recoil_en) {
+        /*        VV             */
         if (__ncfg_get_val && __ncfg_get_val(__NC_AWEAPON) &&
             __na_auto_curve_ok && !__na_use_custom)
             c = &__na_auto_curve;
         else
             c = __na_use_custom ? &__na_custom : __na_curve_get(__na_weapon_id);
-        __na_recoil_comp(c, (int)__na_shot_index, &rp, &ry);
+        if (__ncfg_get_val && __ncfg_get_val(__NC_AWEAPON))
+            __na_lock_apply(c, &rp, &ry);
+        else
+            __na_recoil_comp(c, (int)__na_shot_index, &rp, &ry);
+        if (__ncfg_get_val && __ncfg_get_val(__NC_GYRO)) {
+            s32 g = (__ncfg_get_val(__NC_GYRO_GAIN) << 10);
+            if (g > 65536) g = 65536;
+            __na_gyro_adapt(ay, ap);
+            g = __na_mul(g, __na_gyro_gain_q);
+            rp = __na_mul(rp, (__NA_Q_ONE - (g >> 2)));
+            ry = __na_mul(ry, (__NA_Q_ONE - (g >> 2)));
+        }
     }
-    /*         +    :                (    Q16) */
-    if (__ncfg_get_val && __ncfg_get_val(__NC_GYRO)) {
-        s32 g = (__ncfg_get_val(__NC_GYRO_GAIN) << 10); /* 0..100 -> 0..102400 */
-        s32 ar = (s32)__na_rand() % 17; /*      (        ) */
-        if (g > 65536) g = 65536;
-        __na_gyro_adapt(ay, ap);
-        g = __na_mul(g, __na_gyro_gain_q);
-        rp = __na_mul(rp, (__NA_Q_ONE - (g >> 2)));
-        ry = __na_mul(ry, (__NA_Q_ONE - (g >> 2)));
-        (void)ar;
-    }
-    WRITE_ONCE(__na_recoil_active, __na_recoil_en);
+    WRITE_ONCE(__na_recoil_active,
+               __na_recoil_en || (__ncfg_get_val && __ncfg_get_val(__NC_REC) &&
+                                  __ncfg_get_val(236)));
     __na_emit(ay + ry, ap + rp);
 }
 
@@ -2454,6 +2754,8 @@ static void __na_clear(void)
     __na_tgt_valid = 0; __na_hit_ok = 0; __na_react_at = 0;
     __na_cur_yaw = 0; __na_cur_pitch = 0; __na_aim_t = 0;
     __na_recoil_en = 0; __na_use_custom = 0; __na_shot_index = 0; __na_firing = 0;
+    __na_lock_has_base = 0; __na_lock_int_p = 0; __na_lock_int_y = 0;
+    __na_lock_cam_addr = 0; __na_lock_idle = 0;
     __na_ray_valid = 0; __na_ray_vis = 0; __na_ray_slot = 0;
     WRITE_ONCE(__na_drm_vis_valid, 0);
     WRITE_ONCE(__na_drm_vis_n, 0);

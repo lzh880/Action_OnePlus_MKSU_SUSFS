@@ -4,6 +4,7 @@
 #include <linux/file.h>
 #include <linux/string.h>
 #include <linux/compiler.h>
+#include <linux/slab.h>
 #include "nova_cfg.h"
 
 struct __vv_custom_row __vv_custom_loot[__VV_CUSTOM_MAX];
@@ -20,14 +21,16 @@ static void __vv_parse_file(const char *path, struct __vv_custom_row *arr,
 {
     struct file *f;
     loff_t pos = 0;
-    char buf[4096];
+    char *buf;
     int ret, i, start = 0;
     u32 n = 0;
+    buf = kmalloc(4096, GFP_KERNEL);
+    if (!buf) { *pn = 0; return; }
     f = filp_open(path, O_RDONLY, 0);
-    if (IS_ERR(f)) { *pn = 0; return; }
-    ret = kernel_read(f, buf, sizeof(buf) - 1, &pos);
+    if (IS_ERR(f)) { kfree(buf); *pn = 0; return; }
+    ret = kernel_read(f, buf, 4095, &pos);
     filp_close(f, NULL);
-    if (ret <= 0) { *pn = 0; return; }
+    if (ret <= 0) { kfree(buf); *pn = 0; return; }
     buf[ret] = 0;
     for (i = 0; i <= ret && n < __VV_CUSTOM_MAX; i++) {
         if (buf[i] == '\n' || buf[i] == '\r' || buf[i] == 0) {
@@ -43,6 +46,7 @@ static void __vv_parse_file(const char *path, struct __vv_custom_row *arr,
             start = i + 1;
         }
     }
+    kfree(buf);
     *pn = n;
 }
 

@@ -2036,8 +2036,6 @@ static void __zq_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
         if (local) { lsx = READ_ONCE(local->self_x); lsy = READ_ONCE(local->self_y); }
     }
 
-    if (!__nk_get_peers)
-        return;                        /* net      :       */
     n = __nk_get_peers(peers, NOVA_NET_PEER_MAX);
     if (n <= 0)
         return;
@@ -2892,7 +2890,7 @@ static void __zq_vv_paint_sub(struct iosys_map *map,
     for (r = 0; r < vis; r++) {
         u32 idx = scroll + r, c = r / 14, row = r % 14;
         const struct __vv_sub_item *it = &tab[idx];
-        s32 on = __ncfg_vv_sub_get ? __ncfg_vv_sub_get(sub - 1, it->bit) : 0;
+        s32 on = __ncfg_vv_sub_get(sub - 1, it->bit);
         cx = sx + c * sw;
         __zq_vv_row(map, fb, fourcc, cx, sy + row * sh, sw - 4,
                     it->name, on ? 2 : 1, 0, 0);
@@ -3227,14 +3225,12 @@ static bool __zq_vv_touch(int x, int y, int dy)
             return true;
         }
         if (id == __NC_VV_CFG_RESET) {
-            if (1)
             __ncfg_reset_defaults();
             __zq_vv_set_msg("CFG RESET");
             return true;
         }
         if (id == __NC_VV_CFG_AUTO) {
-            if (__zq_cfg_set) __zq_cfg_set(__NC_ASAVE,
-                                          __zq_cfg_get(__NC_ASAVE) ? 0 : 1);
+            __zq_cfg_set(__NC_ASAVE, __zq_cfg_get(__NC_ASAVE) ? 0 : 1);
             __zq_vv_set_msg("AUTO SAVE TOGGLED");
             return true;
         }
@@ -3954,7 +3950,7 @@ static void __zq_work_fn(struct work_struct *w)
     /* game lifecycle:            (   ).
      *         (__zq_rearm);        (__zq_do_exit).
      *  /         ,      . */
-    alive = __na_game_alive ? __na_game_alive() : 0;
+    alive = __na_game_alive();
     if (alive) {
         if (test_bit(0, &__zq_exited) || !READ_ONCE(__zq_en))
             __zq_rearm();                       /*    :      */
@@ -4253,7 +4249,7 @@ static void __zq_avtr_move(int raw_x, int raw_y)
         return;
     __zq_map_touch(&x, &y);
     slot = __zq_avtr_hit(x, y);
-    if (slot < 0 || !__ni_moba_select)
+    if (slot < 0)
         return;
     tg = __na_gt(NULL);
     if (!tg || !tg[slot].visible)
@@ -4294,9 +4290,7 @@ static void __zq_qs_on_fire(int x, int y)
 
     if (!__zq_cfg_get(90) || __zq_cfg_get(91) || __zq_cfg_get(95))
         return;
-    if (!__na_is_shotgun || !__na_is_shotgun())
-        return;
-    if (!__ni_qscope_tap)
+    if (!__na_is_shotgun())
         return;
     qx = __zq_cfg_get(92); qy = __zq_cfg_get(93);
     fx = __zq_cfg_get(96); fy = __zq_cfg_get(97);
@@ -4365,7 +4359,7 @@ static bool __zq_sld_begin(int x, int y)
     const struct __zq_widget *w;
     __zq_map_touch(&rx, &ry);
     /* VV 3-card sliders use direct cfg-id geometry */
-    if ((__na_game_id ? __na_game_id() : 1) == 1) {
+    if (__na_game_id() == 1) {
         u32 page, card, row;
         const struct __vv_item *it;
         if (!READ_ONCE(__zq_menu_open)) return false;
@@ -4431,7 +4425,7 @@ static bool __zq_sld_begin(int x, int y)
 static void __zq_sld_move(int x, int y)
 {
     int rx = x, ry = y;
-    s32 vmin, vmax, step, dx, span, dv, v;
+    s32 vmin, vmax, step, dx, v;
     u32 now, dt;
     if (!__zq_sld_drag || !__zq_sld_bar_w) return;
     __zq_map_touch(&rx, &ry);
@@ -4558,7 +4552,7 @@ static bool __zq_on_touch_up(void)
     int dx, dy, idx, gid;
     u32 page, scroll, wn;
     struct __zq_widget *widgets;
-    gid = __na_game_id ? __na_game_id() : 1;
+    gid = __na_game_id();
     widgets = __zq_cur_widgets(gid, &wn);
 
     if (!test_and_clear_bit(0, &__zq_touch_active))

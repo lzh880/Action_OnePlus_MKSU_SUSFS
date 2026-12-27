@@ -22,10 +22,10 @@ typedef int32_t  s32;
 #endif
 
 #define NOVA_CFG_MAGIC   0x4E564346u   /* 'NVCF' */
-#define NOVA_CFG_VERSION 5u     /* v5:    cfg 145..149 (        :   /    /   ) */
+#define NOVA_CFG_VERSION 7u     /* v7: VV 9-rail + pure-kernel sub-bitfields */
 #define NOVA_CFG_PATH    "/data/local/tmp/nova_cfg.bin"
 
-#define NOVA_CFG_N        160    /*     /   cfg id 0..159 */
+#define NOVA_CFG_N        330    /*     /   cfg id 0..329 */
 #define NOVA_CUSTOM_N     24     /*        /         24   */
 #define NOVA_CUSTOM_LEN   24     /*    ASCII          */
 #define NOVA_PALETTE_N    10     /*          */
@@ -61,6 +61,8 @@ struct nova_cfg_store {
     char custom_loot[NOVA_CUSTOM_N][NOVA_CUSTOM_LEN];  /*         */
     u32 custom_class_n;
     u32 custom_loot_n;
+    u32 vv_sub_bits[8][4];    /* 8 domains x 128 pure-kernel item bits */
+    u32 vv_custom_bits[2];    /* 64 pure-kernel custom-loot class bits */
     u32 crc32;                                 /*      */
 };
 
@@ -231,6 +233,79 @@ enum {
     __NC_VGATE     = 150, /* HOK true-visibility gate (FB red box) */
     __NC_HOKCD     = 151, /* HOK enemy CD readout (1/2/3/4+SUM+ACT+PAS) */
     __NC_HOKGT     = 152, /* HOK skill gate on real visibility */
+    __NC_HUMANHAND = 330, /* human-like hand: slow smooth follow + micro tremor */
 };
+
+/* VV (vvpro-1.sh) 1:1 config id mapping -- 153..329 */
+#include "nova_vv_cfg.h"
+#include "nova_vv_custom.h"
+
+/* Pure-local VV virtual UI switches (no cfg id 153..329, no game-memory decrypt) */
+#define __NC_VV_DEC_FLASH  10040  /* flash decrypt switch */
+#define __NC_VV_DEC_ARRAY  10041  /* array decrypt switch */
+#define __NC_VV_PALETTE    10042
+#define __NC_VV_SOFTLK_UI  10050
+#define __NC_VV_HUMANHAND_UI 10051
+#define __NC_VV_AIM_PART_UI  10052  /* palette board switch (drag to pick color) */
+#define __NC_VV_G_STYLE    10004
+#define __NC_VV_G_PERSON   10005
+#define __NC_VV_G_CSTM_LOOT 10007
+#define __NC_VV_G_CSTM_LOCK 10008
+
+/* Pure-kernel VV virtual UI ids (>=10000, never stored in cfg[]):
+ * 10000..10003 : sub-popup toggle buttons (SMG / gun / attach / ammo)
+ * 10010..10016 : custom-loot page actions
+ * 10020..10026 : local config decrypt/CRC page actions
+ * 10030..10037 : local config verify status readouts
+ * 10101..10112 : custom loot name slots (24 ASCII bytes each)
+ * 10201..10212 : custom class name slots
+ * 10301..10312 : local config slot labels
+ * Actual bitfields live in struct nova_cfg_store.vv_sub_bits / vv_custom_bits.
+ */
+#define __NC_VV_VIRTUAL_BASE 10000u
+#define __NC_VV_SUB_SMG      10000u
+#define __NC_VV_SUB_GUN      10001u
+#define __NC_VV_SUB_ATT      10002u
+#define __NC_VV_SUB_AMMO     10003u
+#define __NC_VV_CFG_READ     10020u
+#define __NC_VV_CFG_VERIFY   10021u
+#define __NC_VV_CFG_RELOAD   10022u
+#define __NC_VV_CFG_SAVE     10023u
+#define __NC_VV_CFG_RESET    10024u
+#define __NC_VV_CFG_AUTO     10025u
+#define __NC_VV_CFG_INFO     10026u
+#define __NC_VV_ST_MAGIC     10030u
+#define __NC_VV_ST_CRC       10031u
+#define __NC_VV_ST_VER       10032u
+#define __NC_VV_ST_ITEMS     10033u
+#define __NC_VV_ST_SEED      10034u
+#define __NC_VV_ST_MEMFREE   10035u
+#define __NC_VV_ST_DUMP      10036u
+#define __NC_VV_ST_CLEAR     10037u
+#define __NC_VV_CSTM_EN      10010u
+#define __NC_VV_CSTM_ADD     10011u
+#define __NC_VV_CSTM_DEL     10012u
+#define __NC_VV_CSTM_CLADD   10013u
+#define __NC_VV_CSTM_CLDEL   10014u
+#define __NC_VV_CSTM_CLEAR   10015u
+#define __NC_VV_CSTM_SHOW    10016u
+#define __NC_VV_CUSTOM0      10100u
+#define __NC_VV_CUSTOMC0     10200u
+#define __NC_VV_CFGSLOT0     10300u
+#define __NC_VV_SUBBIT0      11000u
+#define __NC_VV_CUSTOMBIT0   11200u
+#define __NC_VV_SUBBIT_MAX   128u
+#define __NC_VV_SUBBIT_WORDS 8u
+#define __NC_VV_CUSTOMBIT_MAX 64u
+
+s32  __ncfg_vv_sub_get(u32 domain, u32 idx);
+void __ncfg_vv_sub_toggle(u32 domain, u32 idx);
+void __ncfg_vv_sub_all(u32 domain, int on);
+s32  __ncfg_vv_status(u32 id);
+int  __ncfg_vv_custom_add(const char *s);
+void __ncfg_vv_custom_del(u32 idx);
+int  __ncfg_vv_custom_match(const char *s);
+int  __ncfg_vv_custom_get(u32 idx, int is_class, char *buf, u32 len);
+u32  __ncfg_vv_custom_count(int is_class);
 
 #endif /* NOVA_CFG_H */

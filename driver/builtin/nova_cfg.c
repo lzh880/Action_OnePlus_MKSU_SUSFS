@@ -20,6 +20,7 @@
 #include <linux/workqueue.h>
 #include <linux/delay.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 
 #include "nova_cfg.h"
 #include "nova_loot.h"
@@ -176,25 +177,37 @@ int __ncfg_load(void)
 {
     struct file *f;
     loff_t pos = 0;
-    struct nova_cfg_store tmp;
+    struct nova_cfg_store *tmp;
     u32 crc;
     int ret;
 
+    tmp = vmalloc(sizeof(*tmp));
+    if (!tmp)
+        return -5;
     __ncfg_defaults_locked();
     f = filp_open(NOVA_CFG_PATH, O_RDONLY, 0);
-    if (IS_ERR(f))
+    if (IS_ERR(f)) {
+        vfree(tmp);
         return -1;
-    ret = kernel_read(f, &tmp, sizeof(tmp), &pos);
+    }
+    ret = kernel_read(f, tmp, sizeof(*tmp), &pos);
     filp_close(f, NULL);
-    if (ret != (int)sizeof(tmp))
+    if (ret != (int)sizeof(*tmp)) {
+        vfree(tmp);
         return -2;
-    if (tmp.magic != NOVA_CFG_MAGIC || tmp.version != NOVA_CFG_VERSION)
+    }
+    if (tmp->magic != NOVA_CFG_MAGIC || tmp->version != NOVA_CFG_VERSION) {
+        vfree(tmp);
         return -3;
-    crc = __ncfg_crc(&tmp, offsetof(struct nova_cfg_store, crc32));
-    if (crc != tmp.crc32)
+    }
+    crc = __ncfg_crc(tmp, offsetof(struct nova_cfg_store, crc32));
+    if (crc != tmp->crc32) {
+        vfree(tmp);
         return -4;
+    }
     /* CRC         (       ,         ) */
-    __ncfg_s = tmp;
+    __ncfg_s = *tmp;
+    vfree(tmp);
     /*             */
     {
         s32 vi = __ncfg_s.cfg[__NC_VCOL];
@@ -213,19 +226,26 @@ int __ncfg_save(void)
 {
     struct file *f;
     loff_t pos = 0;
+    struct nova_cfg_store *tmp;
     int ret;
 
+    tmp = vmalloc(sizeof(*tmp));
+    if (!tmp)
+        return -3;
     /* always auto-save: whatever the user tuned is persisted, no manual switch */
-    __ncfg_s.magic   = NOVA_CFG_MAGIC;
-    __ncfg_s.version = NOVA_CFG_VERSION;
-    __ncfg_s.crc32   = __ncfg_crc(&__ncfg_s,
-                          offsetof(struct nova_cfg_store, crc32));
+    *tmp = __ncfg_s;
+    tmp->magic   = NOVA_CFG_MAGIC;
+    tmp->version = NOVA_CFG_VERSION;
+    tmp->crc32   = __ncfg_crc(tmp, offsetof(struct nova_cfg_store, crc32));
     f = filp_open(NOVA_CFG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (IS_ERR(f))
+    if (IS_ERR(f)) {
+        vfree(tmp);
         return -1;
-    ret = kernel_write(f, &__ncfg_s, sizeof(__ncfg_s), &pos);
+    }
+    ret = kernel_write(f, tmp, sizeof(*tmp), &pos);
     filp_close(f, NULL);
-    return (ret == (int)sizeof(__ncfg_s)) ? 0 : -2;
+    vfree(tmp);
+    return (ret == (int)sizeof(*tmp)) ? 0 : -2;
 }
 
 static void __ncfg_dw_fn(struct work_struct *w)
@@ -295,7 +315,7 @@ void __ncfg_auto_init(void)
     __ncfg_inited = 1;
     __na_set_aim_en(__ncfg_s.cfg[__NC_AIM] ? 1u : 0u);
     __na_set_recoil_en(__ncfg_s.cfg[__NC_REC] ? 1u : 0u);
-    if (__nh_set_enabled)
+    if (1)
         __nh_set_enabled(__ncfg_s.cfg[__NC_SHARE2] ? 1u : 0u);
 }
 

@@ -2690,22 +2690,29 @@ static bool __zq_palette_touch(int x, int y, int dy)
         __zq_palette_pick((u32)x, (u32)y);
     return true;
 }
-static const char *const __zq_vv_sub_titles[10] = {
-    "", "冲锋枪", "枪", "配件", "子弹", "绘制风格", "人物风格", "自定义物资", "自定义锁", "瞄准部位"
+static const char *const __zq_vv_sub_titles[11] = {
+    "", "冲锋枪", "枪", "配件", "子弹", "绘制风格", "人物风格", "自定义物资", "自定义锁",
+    "瞄准部位", "触发方式"
 };
 static const char *const __zq_vv_aim_part_opts[] = { "头", "胸", "腿", "脚", "准心最近" };
+static const char *const __zq_vv_aim_trig_opts[] = { "开火自瞄", "开镜自瞄", "开火开镜自瞄" };
 #define __NC_VV_AIM_PART_UI 10052
+#define __NC_VV_AIM_TRIG_UI 10053
 #define __ZQ_VV_STYLE_SUB_BEGIN 5
 static const char *const *__zq_vv_style_list(u32 id, u32 *pn)
 {
     if (id == 5) { *pn = __VV_STYLE_ITEMS_N;  return __vv_style_items; }
     if (id == 6) { *pn = __VV_PERSON_ITEMS_N; return __vv_person_items; }
     if (id == 9) { *pn = 5; return __zq_vv_aim_part_opts; }
+    if (id == 10) { *pn = 3; return __zq_vv_aim_trig_opts; }
     *pn = 0; return NULL;
 }
 static u32 __zq_vv_style_cid(u32 id)
 {
-    return id == 5 ? 222u : (id == 9 ? 164u : 220u);
+    if (id == 5) return 222u;
+    if (id == 9) return 164u;
+    if (id == 10) return __NC_AIM_TRIG;
+    return 220u;
 }
 static const struct __vv_sub_item *__zq_vv_sub_table(u32 id, u32 *pn)
 {
@@ -2808,7 +2815,7 @@ static void __zq_vv_paint_sub(struct iosys_map *map,
     u32 val = __zq_pixel(__ZQ_VV_VAL, fourcc);
     u32 sep = __zq_pixel(__ZQ_VV_SEP, fourcc);
     const char *const *slist = __zq_vv_style_list(sub, &n);
-    if (sub >= 7) {
+    if (sub == 7 || sub == 8) {
         /* VV custom list: file lines + toggle + color chip */
         int lk = (sub == 8) ? 1 : 0;
         u32 max = lk ? __vv_custom_lock_n : __vv_custom_loot_n;
@@ -3027,7 +3034,7 @@ static bool __zq_vv_touch_sub(int x, int y, int dy)
     u32 sx = __ZQ_PANEL_X + 10, sy = __ZQ_PANEL_Y + __ZQ_TAB_H + 8;
     u32 sw = (__ZQ_PANEL_W - 24) / 2, sh = 24;
     const char *const *slist = __zq_vv_style_list(sub, &n);
-    if (sub >= 7) {
+    if (sub == 7 || sub == 8) {
         int lk = (sub == 8) ? 1 : 0;
         u32 max = lk ? __vv_custom_lock_n : __vv_custom_loot_n;
         if ((u32)y < __ZQ_PANEL_Y + __ZQ_TAB_H) {
@@ -3201,6 +3208,11 @@ static bool __zq_vv_touch(int x, int y, int dy)
         }
         if (id == __NC_VV_AIM_PART_UI) {
             WRITE_ONCE(__zq_vv_sub_id, 9);
+            WRITE_ONCE(__zq_vv_sub_scroll, 0);
+            return true;
+        }
+        if (id == __NC_VV_AIM_TRIG_UI) {
+            WRITE_ONCE(__zq_vv_sub_id, 10);
             WRITE_ONCE(__zq_vv_sub_scroll, 0);
             return true;
         }

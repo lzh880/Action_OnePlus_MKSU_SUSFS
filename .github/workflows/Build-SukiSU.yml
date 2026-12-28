@@ -590,6 +590,22 @@ jobs:
           # LTO=thin removed: build_with_bazel.py reports "--lto is not supported now"; LTO=thin makes canoe/sm8845 fail at query stage (no Image produced).
           # Critical: oplus_build_kernel.sh pipes prepare_vendor.sh; use pipefail so any
           # sub-command failure fails this step (no more "build ERROR but step success").
+          echo "=== [DIAG] mem/disk ==="
+          free -h; df -h / "$GITHUB_WORKSPACE"
+          bash -c 'if [ ! -e kernel_platform/tools/bazel.real ]; then mv kernel_platform/tools/bazel kernel_platform/tools/bazel.real; fi'
+          cat > kernel_platform/tools/bazel <<'BWEOF'
+          #!/bin/bash
+          echo "[BAZEL-WRAP] $*" >> "$GITHUB_WORKSPACE/bazel_wrap.log"
+          args=()
+          for a in "$@"; do
+            args+=("$a")
+            if [ "$a" = "build" ]; then
+              args+=("--jobs=2" "--local_ram_resources=4096" "--verbose_failures")
+            fi
+          done
+          exec kernel_platform/tools/bazel.real "${args[@]}"
+          BWEOF
+          chmod +x kernel_platform/tools/bazel
           set -o pipefail
           sed -i 's/BAZEL_CMD="\(.*\)"/BAZEL_CMD="\1 --verbose_failures"/' kernel_platform/oplus/build/oplus_build_kernel.sh || true
           grep -n "verbose_failures" kernel_platform/oplus/build/oplus_build_kernel.sh || true
@@ -597,6 +613,10 @@ jobs:
             ./kernel_platform/oplus/build/oplus_build_kernel.sh ${{ github.event.inputs.CPUD }} ${{ github.event.inputs.BUILD_METHOD }} 2>&1 | tee "$GITHUB_WORKSPACE/build_kernel.log"
           RC=${PIPESTATUS[0]}
           echo "build_kernel rc=$RC"
+          echo "=== [DIAG] cgroup mem events ==="
+          cat /sys/fs/cgroup/memory.events 2>/dev/null || true
+          cat /sys/fs/cgroup/memory.max 2>/dev/null || true
+          (dmesg 2>/dev/null || true) | tail -30 || true
           [ "$RC" -eq 0 ] || { echo "::error::kernel build failed rc=$RC"; exit "$RC"; }
 
           # Hard gate: an Image must exist, otherwise fail instead of masking downstream.

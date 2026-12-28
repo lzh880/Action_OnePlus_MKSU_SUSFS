@@ -603,7 +603,7 @@ jobs:
               args+=("--jobs=2" "--local_ram_resources=4096" "--verbose_failures")
             fi
           done
-          exec kernel_platform/tools/bazel.real "${args[@]}"
+          exec "$GITHUB_WORKSPACE/kernel_workspace/kernel_platform/tools/bazel.real" "${args[@]}"
           BWEOF
           chmod +x kernel_platform/tools/bazel
           set -o pipefail

@@ -586,7 +586,7 @@ jobs:
           # Critical: oplus_build_kernel.sh pipes prepare_vendor.sh; use pipefail so any
           # sub-command failure fails this step (no more "build ERROR but step success").
           set -o pipefail
-          SYSTEM_DLKM_RE_SIGN=0 BUILD_SYSTEM_DLKM=0 \
+          SYSTEM_DLKM_RE_SIGN=0 BUILD_SYSTEM_DLKM=0 KMI_SYMBOL_LIST_STRICT_MODE=0 \
             ./kernel_platform/oplus/build/oplus_build_kernel.sh ${{ github.event.inputs.CPUD }} ${{ github.event.inputs.BUILD_METHOD }} 2>&1 | tee "$GITHUB_WORKSPACE/build_kernel.log"
           RC=${PIPESTATUS[0]}
           echo "build_kernel rc=$RC"

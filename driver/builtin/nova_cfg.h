@@ -22,10 +22,10 @@ typedef int32_t  s32;
 #endif
 
 #define NOVA_CFG_MAGIC   0x4E564346u   /* 'NVCF' */
-#define NOVA_CFG_VERSION 7u     /* v7: VV 9-rail + pure-kernel sub-bitfields */
+#define NOVA_CFG_VERSION 8u     /* v8: aim trigger mode (fire / scope / scope+fire) */
 #define NOVA_CFG_PATH    "/data/local/tmp/nova_cfg.bin"
 
-#define NOVA_CFG_N        331    /*     /   cfg id 0..330 */
+#define NOVA_CFG_N        332    /*     /   cfg id 0..331 */
 #define NOVA_CUSTOM_N     24     /*        /         24   */
 #define NOVA_CUSTOM_LEN   24     /*    ASCII          */
 #define NOVA_PALETTE_N    10     /*          */
@@ -234,6 +234,8 @@ enum {
     __NC_HOKCD     = 151, /* HOK enemy CD readout (1/2/3/4+SUM+ACT+PAS) */
     __NC_HOKGT     = 152, /* HOK skill gate on real visibility */
     __NC_HUMANHAND = 330, /* human-like hand: slow smooth follow + micro tremor */
+    /* v8: VV aim trigger mode: 0=fire only, 1=scope only, 2=scope+fire */
+    __NC_AIM_TRIG = 331,
 };
 
 /* VV (vvpro-1.sh) 1:1 config id mapping -- 153..329 */
@@ -247,6 +249,7 @@ enum {
 #define __NC_VV_SOFTLK_UI  10050
 #define __NC_VV_HUMANHAND_UI 10051
 #define __NC_VV_AIM_PART_UI  10052  /* palette board switch (drag to pick color) */
+#define __NC_VV_AIM_TRIG_UI  10053  /* aim trigger mode arrow popup (3 options) */
 #define __NC_VV_G_STYLE    10004
 #define __NC_VV_G_PERSON   10005
 #define __NC_VV_G_CSTM_LOOT 10007

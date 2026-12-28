@@ -177,6 +177,33 @@ jobs:
           echo "=== 已删除死分支测试项目, 剩余project数: ==="
           grep -c '<project ' .repo/manifests/${{ github.event.inputs.FEIL }}.xml
           repo sync --no-tags --no-clone-bundle
+          # [DEPMOD-TRACE] replace stock depmod with a wrapper that strips any
+          # unsupported -d and logs the exact argv for diagnosis.
+          cat > kernel_platform/build/kernel/kleaf/impl/depmod_trace.py <<'PYEOF'
+import subprocess, sys
+a = [x for x in sys.argv[1:] if x != "-d"]
+print("[DEPMOD-TRACE] orig=", sys.argv[1:], file=sys.stderr)
+print("[DEPMOD-TRACE] exec=", a, file=sys.stderr)
+sys.exit(subprocess.call(["depmod"] + a))
+PYEOF
+          python3 - <<'PYEOF'
+p = "kernel_platform/build/kernel/kleaf/impl/kernel_modules_install.bzl"
+s = open(p).read()
+old = "                  depmod -ae -F "
+assert old in s, "depmod anchor missing"
+new = "                  python3 kernel_platform/build/kernel/kleaf/impl/depmod_trace.py -ae -F "
+s = s.replace(old, new, 1)
+open(p, "w").write(s)
+print("[DEPMOD-TRACE] patched kernel_modules_install.bzl")
+PYEOF
+          # [STOCK-KMI] Pin common/ to exact device stock GKI commit 844001fb8721c3ee305f17a51628744997f787a0
+          (cd kernel_platform/common && git fetch --depth=1 origin 844001fb8721c3ee305f17a51628744997f787a0 && git checkout -f FETCH_HEAD)
+          echo "[STOCK-KMI] common -> $(cd kernel_platform/common && git rev-parse HEAD)"
+          # Stock 844001fb8 Makefile.vmlinux lacks the vmlinux_oki copy that SukiSU-Nova
+          # (built for branch c1102892bf2e) requires; restore the newer rule onto stock tree.
+          echo "IyBTUERYLUxpY2Vuc2UtSWRlbnRpZmllcjogR1BMLTIuMC1vbmx5CgpQSE9OWSA6PSBfX2RlZmF1bHQKX19kZWZhdWx0OiB2bWxpbnV4CgppbmNsdWRlIGluY2x1ZGUvY29uZmlnL2F1dG8uY29uZgppbmNsdWRlICQoc3JjdHJlZSkvc2NyaXB0cy9LYnVpbGQuaW5jbHVkZQoKIyBmb3IgY19mbGFncwppbmNsdWRlICQoc3JjdHJlZSkvc2NyaXB0cy9NYWtlZmlsZS5saWIKCnRhcmdldHMgOj0KCnF1aWV0X2NtZF9jY19vX2MgPSBDQyAgICAgICRACiAgICAgIGNtZF9jY19vX2MgPSAkKENDKSAkKGNfZmxhZ3MpIC1jIC1vICRAICQ8CgolLm86ICUuYyBGT1JDRQoJJChjYWxsIGlmX2NoYW5nZWRfZGVwLGNjX29fYykKCmlmZGVmIENPTkZJR19NT0RVTEVTCnRhcmdldHMgKz0gLnZtbGludXguZXhwb3J0Lm8Kdm1saW51eDogLnZtbGludXguZXhwb3J0Lm8KCmlmZGVmIENPTkZJR19NT0RVTEVfU0lHX1BST1RFQ1QKdGFyZ2V0cyArPSAudm1saW51eC5wcm90ZWN0ZWQtZXhwb3J0cy5vCnZtbGludXg6IC52bWxpbnV4LnByb3RlY3RlZC1leHBvcnRzLm8KZW5kaWYKCmlmZGVmIENPTkZJR19UUklNX1VOVVNFRF9LU1lNUwp0YXJnZXRzICs9IC52bWxpbnV4LnBlcm1pdHRlZC1pbXBvcnRzLm8Kdm1saW51eDogLnZtbGludXgucGVybWl0dGVkLWltcG9ydHMubwplbmRpZgoKZW5kaWYKCkFSQ0hfUE9TVExJTksgOj0gJCh3aWxkY2FyZCAkKHNyY3RyZWUpL2FyY2gvJChTUkNBUkNIKS9NYWtlZmlsZS5wb3N0bGluaykKCiMgRmluYWwgbGluayBvZiB2bWxpbnV4IHdpdGggb3B0aW9uYWwgYXJjaCBwYXNzIGFmdGVyIGZpbmFsIGxpbmsKY21kX2xpbmtfdm1saW51eCA9CQkJCQkJCVwKCSQ8ICIkKExEKSIgIiQoS0JVSUxEX0xERkxBR1MpIiAiJChMREZMQUdTX3ZtbGludXgpIjsJCVwKCSQoaWYgJChBUkNIX1BPU1RMSU5LKSwgJChNQUtFKSAtZiAkKEFSQ0hfUE9TVExJTkspICRALCB0cnVlKQp2bmRfcm9vdF9kaXIgOj0gJChwYXRzdWJzdCAlL3ZuZC8lLCUsJCh3b3JkIDEsJChzdWJzdCAvdm5kLywgLCQoc3JjdHJlZSkpKSkvdm5kCmtlcm5lbF92ZXJzaW9uIDo9IGtlcm5lbC0kKHNoZWxsIGVjaG8gJChLRVJORUxWRVJTSU9OKSB8IGN1dCAtZC4gLWYxLTIpCm10a19na2lfdm1saW51eF9maWxlIDo9ICQodm5kX3Jvb3RfZGlyKS92ZW5kb3IvYW9zcF9na2kvJChrZXJuZWxfdmVyc2lvbikvYWFyY2g2NC9na2kvdm1saW51eApxY29tX2draV92bWxpbnV4X2ZpbGUgOj0gJCh2bmRfcm9vdF9kaXIpL2tlcm5lbF9wbGF0Zm9ybS9vcGx1cy9wbGF0Zm9ybS9hb3NwX2draS9na2kvdm1saW51eAppZm5lcSAoJCh3aWxkY2FyZCAkKHFjb21fZ2tpX3ZtbGludXhfZmlsZSkpLCkKICAgIGdraV92bWxpbnV4X3BhdGggOj0gJChxY29tX2draV92bWxpbnV4X2ZpbGUpCmVsc2UgaWZuZXEgKCQod2lsZGNhcmQgJChtdGtfZ2tpX3ZtbGludXhfZmlsZSkpLCkKICAgIGdraV92bWxpbnV4X3BhdGggOj0gJChtdGtfZ2tpX3ZtbGludXhfZmlsZSkKZWxzZQogICAgJCh3YXJuaW5nIGdraSB2bWxpbnV4IGZpbGVzIGlzIG5vdCBmb3VuZCEpCmVuZGlmCnRhcmdldHMgKz0gdm1saW51eAp2bWxpbnV4OiBzY3JpcHRzL2xpbmstdm1saW51eC5zaCB2bWxpbnV4Lm8gJChLQlVJTERfTERTKSBGT1JDRQoJKyQoY2FsbCBpZl9jaGFuZ2VkX2RlcCxsaW5rX3ZtbGludXgpCgkkKFEpY3AgJChvYmp0cmVlKS92bWxpbnV4ICQob2JqdHJlZSkvdm1saW51eF9va2kKaWZuZXEgKCQoYW5kICQoZmlsdGVyIHVzZXIsJChUQVJHRVRfQlVJTERfVkFSSUFOVCkpLCQoZ2tpX3ZtbGludXhfcGF0aCkpLCkKaWZlcSAoJChmaWx0ZXIgbm8gb2tpIG9na2ksJChPUExVU19VU0VfUFJFQlVJTFRfQk9PVElNQUdFKSksKQoJJChRKWVjaG8gIlVzaW5nIEdLSSB2bWxpbnV4IGZyb206ICQoZ2tpX3ZtbGludXhfcGF0aCkiCgkkKFEpY3AgJChna2lfdm1saW51eF9wYXRoKSAkKG9ianRyZWUpL3ZtbGludXgKZWxzZQoJJChRKWVjaG8gIlNraXBwaW5nIEdLSSB2bWxpbnV4IGNvcHkgZm9yIE9QTFVTX1VTRV9QUkVCVUlMVF9CT09USU1BR0U6ICQoT1BMVVNfVVNFX1BSRUJVSUxUX0JPT1RJTUFHRSkiCmVuZGlmCmVuZGlmCmlmZGVmIENPTkZJR19CVUlMRFRJTUVfVEFCTEVfU09SVAp2bWxpbnV4OiBzY3JpcHRzL3NvcnR0YWJsZQplbmRpZgoKIyBtb2R1bGUuYnVpbHRpbi5yYW5nZXMKIyAtLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0KaWZkZWYgQ09ORklHX0JVSUxUSU5fTU9EVUxFX1JBTkdFUwpfX2RlZmF1bHQ6IG1vZHVsZXMuYnVpbHRpbi5yYW5nZXMKCnF1aWV0X2NtZF9tb2R1bGVzX2J1aWx0aW5fcmFuZ2VzID0gR0VOICAgICAkQAogICAgICBjbWRfbW9kdWxlc19idWlsdGluX3JhbmdlcyA9IGdhd2sgLWYgJChyZWFsLXByZXJlcXMpID4gJEAKCnRhcmdldHMgKz0gbW9kdWxlcy5idWlsdGluLnJhbmdlcwptb2R1bGVzLmJ1aWx0aW4ucmFuZ2VzOiAkKHNyY3RyZWUpL3NjcmlwdHMvZ2VuZXJhdGVfYnVpbHRpbl9yYW5nZXMuYXdrIFwKCQkJbW9kdWxlcy5idWlsdGluIHZtbGludXgubWFwIHZtbGludXguby5tYXAgRk9SQ0UKCSQoY2FsbCBpZl9jaGFuZ2VkLG1vZHVsZXNfYnVpbHRpbl9yYW5nZXMpCgp2bWxpbnV4Lm1hcDogdm1saW51eAoJQDoKCmVuZGlmCgojIEFkZCBGT1JDRSB0byB0aGUgcHJlcmVxdWlzaXRlcyBvZiBhIHRhcmdldCB0byBmb3JjZSBpdCB0byBiZSBhbHdheXMgcmVidWlsdC4KIyAtLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0KClBIT05ZICs9IEZPUkNFCkZPUkNFOgoKIyBSZWFkIGFsbCBzYXZlZCBjb21tYW5kIGxpbmVzIGFuZCBkZXBlbmRlbmNpZXMgZm9yIHRoZSAkKHRhcmdldHMpIHdlCiMgbWF5IGJlIGJ1aWxkaW5nIGFib3ZlLCB1c2luZyAkKGlmX2NoYW5nZWR7LF9kZXB9KS4gQXMgYW4KIyBvcHRpbWl6YXRpb24sIHdlIGRvbid0IG5lZWQgdG8gcmVhZCB0aGVtIGlmIHRoZSB0YXJnZXQgZG9lcyBub3QKIyBleGlzdCwgd2Ugd2lsbCByZWJ1aWxkIGFueXdheSBpbiB0aGF0IGNhc2UuCgpleGlzdGluZy10YXJnZXRzIDo9ICQod2lsZGNhcmQgJChzb3J0ICQodGFyZ2V0cykpKQoKLWluY2x1ZGUgJChmb3JlYWNoIGYsJChleGlzdGluZy10YXJnZXRzKSwkKGRpciAkKGYpKS4kKG5vdGRpciAkKGYpKS5jbWQpCgouUEhPTlk6ICQoUEhPTlkpCg==" | base64 -d > kernel_platform/common/scripts/Makefile.vmlinux
+          chmod +x kernel_platform/common/scripts/Makefile.vmlinux
+          echo "[STOCK-KMI] vmlinux_oki rule restored from c1102892bf2e"
           if [  -e kernel_platform/common/BUILD.bazel ]; then
           sed -i '/^[[:space:]]*"protected_exports_list"[[:space:]]*:[[:space:]]*"android\/abi_gki_protected_exports_aarch64",$/d' kernel_platform/common/BUILD.bazel
           fi
@@ -202,10 +229,14 @@ jobs:
             fi
           done
           if [ -f common/scripts/setlocalversion ]; then
-            sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' common/scripts/setlocalversion
+            cat > common/scripts/setlocalversion <<'SLEOF'
+          #!/bin/sh
+          echo "-android16-5-g844001fb8721-ab14552068-4k"
+          SLEOF
+            chmod +x common/scripts/setlocalversion
+            echo "[STOCK-KMI] release locked to -android16-5-g844001fb8721-ab14552068-4k"
           fi
-          git add -A
-          git commit -m "Force remove -dirty suffix from kernel version" || echo "No changes to commit (OK)"
+          echo "[STOCK-KMI] skip dirty commit after pin"
 
       # 添加 SukiSU Nova (Ultra 正统续作, 内置 KPM 隐藏驱动能力)
       - name: Add KernelSU-SukiSU Nova

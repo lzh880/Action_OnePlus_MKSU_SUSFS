@@ -177,9 +177,14 @@ jobs:
           echo "=== 已删除死分支测试项目, 剩余project数: ==="
           grep -c '<project ' .repo/manifests/${{ github.event.inputs.FEIL }}.xml
           repo sync --no-tags --no-clone-bundle
-          # KMI protected exports kept intact; custom built-in drivers only add symbols
-          # to oplus symbol list, so strict KMI stays compatible with stock vendor modules.
-          # Lock kernel release to exact device stock: 6.12.38-android16-5-g844001fb8721-ab14552068-4k
+          if [  -e kernel_platform/common/BUILD.bazel ]; then
+          sed -i '/^[[:space:]]*"protected_exports_list"[[:space:]]*:[[:space:]]*"android\/abi_gki_protected_exports_aarch64",$/d' kernel_platform/common/BUILD.bazel
+          fi
+          if [  -e kernel_platform/msm-kernel/BUILD.bazel ]; then
+          sed -i '/^[[:space:]]*"protected_exports_list"[[:space:]]*:[[:space:]]*"android\/abi_gki_protected_exports_aarch64",$/d' kernel_platform/msm-kernel/BUILD.bazel
+          fi
+          rm kernel_platform/common/android/abi_gki_protected_exports_* || echo "No protected exports!"
+          rm kernel_platform/msm-kernel/android/abi_gki_protected_exports_* || echo "No protected exports!"
 
       # 删除 -dirty 后缀
       # 容错: Ace6T(sm8845/canoe)的manifest只有 common, 无 msm-kernel, dtc 叫 qcom-dtc。

@@ -180,22 +180,22 @@ jobs:
           # [DEPMOD-TRACE] replace stock depmod with a wrapper that strips any
           # unsupported -d and logs the exact argv for diagnosis.
           cat > kernel_platform/build/kernel/kleaf/impl/depmod_trace.py <<'PYEOF'
-import subprocess, sys
-a = [x for x in sys.argv[1:] if x != "-d"]
-print("[DEPMOD-TRACE] orig=", sys.argv[1:], file=sys.stderr)
-print("[DEPMOD-TRACE] exec=", a, file=sys.stderr)
-sys.exit(subprocess.call(["depmod"] + a))
-PYEOF
+          import subprocess, sys
+          a = [x for x in sys.argv[1:] if x != "-d"]
+          print("[DEPMOD-TRACE] orig=", sys.argv[1:], file=sys.stderr)
+          print("[DEPMOD-TRACE] exec=", a, file=sys.stderr)
+          sys.exit(subprocess.call(["depmod"] + a))
+          PYEOF
           python3 - <<'PYEOF'
-p = "kernel_platform/build/kernel/kleaf/impl/kernel_modules_install.bzl"
-s = open(p).read()
-old = "                  depmod -ae -F "
-assert old in s, "depmod anchor missing"
-new = "                  python3 kernel_platform/build/kernel/kleaf/impl/depmod_trace.py -ae -F "
-s = s.replace(old, new, 1)
-open(p, "w").write(s)
-print("[DEPMOD-TRACE] patched kernel_modules_install.bzl")
-PYEOF
+          p = "kernel_platform/build/kernel/kleaf/impl/kernel_modules_install.bzl"
+          s = open(p).read()
+          old = "                  depmod -ae -F "
+          assert old in s, "depmod anchor missing"
+          new = "                  python3 kernel_platform/build/kernel/kleaf/impl/depmod_trace.py -ae -F "
+          s = s.replace(old, new, 1)
+          open(p, "w").write(s)
+          print("[DEPMOD-TRACE] patched kernel_modules_install.bzl")
+          PYEOF
           # [STOCK-KMI] Pin common/ to exact device stock GKI commit 844001fb8721c3ee305f17a51628744997f787a0
           (cd kernel_platform/common && git fetch --depth=1 origin 844001fb8721c3ee305f17a51628744997f787a0 && git checkout -f FETCH_HEAD)
           echo "[STOCK-KMI] common -> $(cd kernel_platform/common && git rev-parse HEAD)"

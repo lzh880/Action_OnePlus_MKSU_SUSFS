@@ -217,8 +217,7 @@ jobs:
             chmod +x common/scripts/setlocalversion
             echo "[STOCK-KMI] release locked to -android16-5-g844001fb8721-ab14552068-4k"
           fi
-          git add -A
-          git commit -m "Force remove -dirty suffix from kernel version" || echo "No changes to commit (OK)"
+          echo "[STOCK-KMI] skip dirty commit after pin"
 
       # 添加 SukiSU Nova (Ultra 正统续作, 内置 KPM 隐藏驱动能力)
       - name: Add KernelSU-SukiSU Nova

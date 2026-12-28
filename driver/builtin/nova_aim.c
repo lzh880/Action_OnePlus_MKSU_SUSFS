@@ -280,6 +280,16 @@ static u32      __na_weapon_id;
 static u32      __na_use_custom;
 static u32      __na_shot_index;
 static u32      __na_firing;
+static unsigned long __na_fire_seen_at;  /* last input_handler fire/touch event */
+/* Pure-kernel fire/touch trigger source (nova_draw input_handler -> here).
+ * No APK / ioctl: __zq_flt reports real touch-down/up and fire hotkey. */
+void __na_set_fire(int firing)
+{
+    WRITE_ONCE(__na_firing, firing ? 1u : 0u);
+    __na_fire_seen_at = jiffies;
+    if (firing)
+        WRITE_ONCE(__na_shot_index, READ_ONCE(__na_shot_index) + 1u);
+}
 static struct __na_curve __na_custom;
 /*        +    +             */
 static u32      __na_auto_wpn_sig;      /*   +      ,         */
@@ -354,7 +364,15 @@ static struct work_struct __na_work;
 static int      __na_pid;
 /*     offset  (   :  APK    SET_OFFSET).
  *       ,    libUE4.so            .
- * module_base   __na_auto_base()         . */
+ * module_base   __na_auto_base()         .
+ * 2026-12-29: pure-kernel mode0/2 fire gate needs a real trigger source.
+ * __na_set_fire() (from nova_draw input_handler) is authoritative; the
+ * legacy userspace SET_FIRE ioctl is gone. If no input fire event has
+ * arrived for a while while the game is alive, fall back to target lock so
+ * aim works even when the fire path is external. */
+#ifndef __NA_FIRE_TTL_MS
+#define __NA_FIRE_TTL_MS 3000u
+#endif
 #ifndef __NA_DFLT_SCREEN_W
 /*      2026-12-23 (   Ace6T / PLR110 / wm size): 1272x2800    */
 #define __NA_DFLT_SCREEN_W 1272
@@ -2634,6 +2652,13 @@ static void __na_tick(void)
         u32 ads = (hfov > 0 && hfov < (70 << 16)) ? 1u : 0u;
         u32 fire = READ_ONCE(__na_firing) ? 1u : 0u;
         u32 aim_gate = 0;
+        /* If the input_handler is absent on this device (external fire path),
+         * mode0/mode2 must not be permanently dead. Only fall back when no
+         * fire event has EVER been seen; once __zq_flt is active, fire is
+         * authoritative and release must stop the aim. */
+        if (!__na_fire_seen_at &&
+            time_after(jiffies, msecs_to_jiffies(__NA_FIRE_TTL_MS)))
+            fire = 1u;
         if (trig == 1) {
             if (ads && !__na_ads_prev) {
                 __na_scope_shot = 1;
@@ -2659,12 +2684,8 @@ static void __na_tick(void)
         }
         __na_ads_prev = ads;
         if (__na_aim_en && aim_gate && __na_tgt_valid) {
-            if (trig == 1 || (trig == 2 && __na_scope_shot && !fire))
-                __na_human_update(__na_tgt_yaw - __na_cur_yaw,
-                                  __na_tgt_pitch - __na_cur_pitch, &ay, &ap);
-            else
-                __na_human_update(__na_tgt_yaw - __na_cur_yaw,
-                                  __na_tgt_pitch - __na_cur_pitch, &ay, &ap);
+            __na_human_update(__na_tgt_yaw - __na_cur_yaw,
+                              __na_tgt_pitch - __na_cur_pitch, &ay, &ap);
         }
         WRITE_ONCE(__na_aim_active,
                    (__na_aim_en && aim_gate && __na_tgt_valid && __na_hit_ok)

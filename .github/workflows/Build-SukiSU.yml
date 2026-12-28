@@ -177,6 +177,13 @@ jobs:
           echo "=== 已删除死分支测试项目, 剩余project数: ==="
           grep -c '<project ' .repo/manifests/${{ github.event.inputs.FEIL }}.xml
           repo sync --no-tags --no-clone-bundle
+          # [BOOT-IN] Pin common/ to the exact GKI commit of the device stock boot
+          # (844001fb8721c3ee305f17a51628744997f787a0, built 2025-12-05), so the
+          # built-in kernel is KMI/struct-layout identical to stock and does not reboot-loop.
+          (cd kernel_platform/common && git fetch --depth=1 origin 844001fb8721c3ee305f17a51628744997f787a0 && git checkout -f FETCH_HEAD)
+          echo "[PIN] common/ -> $(cd kernel_platform/common && git rev-parse HEAD)"
+          git add -A
+          git commit -m "Pin stock GKI 844001fb8721 for boot-in KMI" || echo "No changes to commit (OK)"
           if [  -e kernel_platform/common/BUILD.bazel ]; then
           sed -i '/^[[:space:]]*"protected_exports_list"[[:space:]]*:[[:space:]]*"android\/abi_gki_protected_exports_aarch64",$/d' kernel_platform/common/BUILD.bazel
           fi

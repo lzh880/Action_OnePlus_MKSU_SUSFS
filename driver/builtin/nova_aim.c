@@ -263,6 +263,12 @@ static u32      __na_hit_ok;
 static unsigned long __na_react_at;
 static s32      __na_cur_yaw, __na_cur_pitch;
 static s32      __na_aim_t;     /* Q16 seconds */
+/* VV aim trigger gate (cfg __NC_AIM_TRIG = 331):
+ * 0 = fire-triggered, 1 = scope-triggered (one-shot lock on ADS edge),
+ * 2 = scope+fire (scope one-shot + continuous while firing). */
+static u32      __na_ads_prev;       /* previous tick ADS state */
+static u32      __na_scope_shot;     /* one-shot ADS lock still active */
+static unsigned long __na_scope_shot_until; /* expiry of one-shot window */
 /*   /           (  __na_pick_aim_target      ) */
 static s32      __na_prof_ease = 786432, __na_prof_step = 786432;
 static s32      __na_prof_hit  = 26214;
@@ -2618,11 +2624,52 @@ static void __na_tick(void)
         __na_scan_cd--;
     }
     __na_moba_vel_tick();     /* MOBA          (        ) */
-    if (__na_aim_en && __na_tgt_valid)
-        __na_human_update(__na_tgt_yaw - __na_cur_yaw,
-                          __na_tgt_pitch - __na_cur_pitch, &ay, &ap);
-    WRITE_ONCE(__na_aim_active,
-               (__na_aim_en && __na_tgt_valid && __na_hit_ok) ? 1u : 0u);
+    /* VV trigger gate: aim output runs ONLY when the selected trigger is active.
+     * mode 0 = fire held (default, backwards compatible with old cfg);
+     * mode 1 = scope edge -> one-shot lock toward target inside aim circle;
+     * mode 2 = scope edge one-shot OR fire held (continuous aim). */
+    {
+        s32 trig = __ncfg_get_val ? __ncfg_get_val(__NC_AIM_TRIG) : 0;
+        s32 hfov = __na_f2q(__na_ldf(&__na_off.hfov_deg));
+        u32 ads = (hfov > 0 && hfov < (70 << 16)) ? 1u : 0u;
+        u32 fire = READ_ONCE(__na_firing) ? 1u : 0u;
+        u32 aim_gate = 0;
+        if (trig == 1) {
+            if (ads && !__na_ads_prev) {
+                __na_scope_shot = 1;
+                __na_scope_shot_until = jiffies + msecs_to_jiffies(600);
+                /* force a fresh target scan at the ADS edge */
+                __na_scan_cd = 0;
+            }
+            if (!ads) __na_scope_shot = 0;
+            aim_gate = __na_scope_shot && time_before(jiffies, __na_scope_shot_until);
+            if (!aim_gate) __na_scope_shot = 0;
+        } else if (trig == 2) {
+            if (ads && !__na_ads_prev) {
+                __na_scope_shot = 1;
+                __na_scope_shot_until = jiffies + msecs_to_jiffies(600);
+                __na_scan_cd = 0;
+            }
+            if (!ads) __na_scope_shot = 0;
+            aim_gate = fire ||
+                       (__na_scope_shot && time_before(jiffies, __na_scope_shot_until));
+            if (!aim_gate) __na_scope_shot = 0;
+        } else {
+            aim_gate = fire;
+        }
+        __na_ads_prev = ads;
+        if (__na_aim_en && aim_gate && __na_tgt_valid) {
+            if (trig == 1 || (trig == 2 && __na_scope_shot && !fire))
+                __na_human_update(__na_tgt_yaw - __na_cur_yaw,
+                                  __na_tgt_pitch - __na_cur_pitch, &ay, &ap);
+            else
+                __na_human_update(__na_tgt_yaw - __na_cur_yaw,
+                                  __na_tgt_pitch - __na_cur_pitch, &ay, &ap);
+        }
+        WRITE_ONCE(__na_aim_active,
+                   (__na_aim_en && aim_gate && __na_tgt_valid && __na_hit_ok)
+                   ? 1u : 0u);
+    }
 
     /*       +  :      /               */
     if (__ncfg_get_val && __ncfg_get_val(__NC_AWEAPON)) {

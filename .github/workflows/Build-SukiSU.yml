@@ -193,7 +193,7 @@ jobs:
           pat = re.compile(r"^([ \t]*)depmod -ae -F ", re.M)
           m = pat.search(s)
           assert m, "depmod anchor missing; lines=" + repr([l for l in s.splitlines() if "depmod" in l.lower()][:10])
-          new = m.group(1) + "python3 kernel_platform/build/kernel/kleaf/impl/depmod_trace.py -ae -F "
+          new = m.group(1) + "python3 $(realpath kernel_platform/build/kernel/kleaf/impl/depmod_trace.py) -ae -F "
           s = pat.sub(lambda _: new, s, count=1)
           open(p, "w").write(s)
           print("[DEPMOD-TRACE] patched kernel_modules_install.bzl")

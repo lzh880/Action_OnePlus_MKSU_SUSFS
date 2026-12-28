@@ -204,6 +204,9 @@ extern void __na_set_aim_en(int enable)
     __attribute__((weak));
 extern void __na_set_recoil_en(int enable)
     __attribute__((weak));
+/* Real fire/trigger source for aim gate (nova_aim.c). */
+extern void __na_set_fire(int firing)
+    __attribute__((weak));
 /*      id (nova_aim.c, d_path       ). Weak: aim     "   "  . */
 extern int __na_game_id(void)
     __attribute__((weak));
@@ -4897,10 +4900,17 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
             if (value == 1) {
                 /* origin already captured by first X+Y pair; do not overwrite */
                 set_bit(0, &__zq_touch_active);
+                /* PUBG/Delta/Valorant fire button is a touch-hold, not a key.
+                 * Only real touch-down drives the aim fire gate; our own
+                 * injected virtual device never enters this filter. */
+                if (__na_set_fire && !__zq_menu_open)
+                    __na_set_fire(1);
                 return false;
             }
             {   /* value == 0 -> touch up */
                 bool hit;
+                if (__na_set_fire)
+                    __na_set_fire(0);
                 if (__zq_rl_end())
                     return true;
                 if (__zq_sld_end())
@@ -4937,6 +4947,14 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
 
         if (READ_ONCE(__zq_gesture_locked))
             return false;
+        /* Hardware fire hotkey (mouse / gamepad / keyboard mapped fire).
+         * Value 1 = pressed, 0/2 = released or auto-repeat (do not re-count). */
+        if (code == BTN_LEFT || code == BTN_RIGHT || code == BTN_MOUSE ||
+            code == KEY_F || code == KEY_ENTER) {
+            if (__na_set_fire && !__zq_menu_open)
+                __na_set_fire(value == 1 ? 1 : 0);
+            return false;
+        }
         /* return false: other keys always pass through */
         return false;
     }

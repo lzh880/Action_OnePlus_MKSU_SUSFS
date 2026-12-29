@@ -177,15 +177,20 @@ jobs:
           echo "=== 已删除死分支测试项目, 剩余project数: ==="
           grep -c '<project ' .repo/manifests/${{ github.event.inputs.FEIL }}.xml
           repo sync --no-tags --no-clone-bundle
-          # [DEPMOD-TRACE] replace stock depmod with a wrapper that strips any
-          # unsupported -d and logs the exact argv for diagnosis.
+          # [DEPMOD-FIX] pin hermetic depmod symlink to the runner's kmod depmod
+          # (prebuilt kernel-build-tools depmod in this stock tree rejects -ae/-d).
+          TEST_DEPMOD=$(command -v depmod || true)
+          echo "[DEPMOD-FIX] runner depmod=$TEST_DEPMOD"
+          "$TEST_DEPMOD" --version 2>&1 || true
+          if [ -z "$TEST_DEPMOD" ]; then echo "[DEPMOD-FIX] no depmod"; exit 1; fi
           cat > kernel_platform/build/kernel/kleaf/impl/depmod_trace.py <<'PYEOF'
           import subprocess, sys
           a = [x for x in sys.argv[1:] if x != "-d"]
           print("[DEPMOD-TRACE] orig=", sys.argv[1:], file=sys.stderr)
           print("[DEPMOD-TRACE] exec=", a, file=sys.stderr)
-          sys.exit(subprocess.call(["depmod"] + a))
+          sys.exit(subprocess.call(["DEPMod_BIN"] + a))
           PYEOF
+          sed -i "s|DEPMod_BIN|$TEST_DEPMOD|" kernel_platform/build/kernel/kleaf/impl/depmod_trace.py
           python3 - <<'PYEOF'
           p = "kernel_platform/build/kernel/kleaf/impl/kernel_modules_install.bzl"
           s = open(p).read()
@@ -196,7 +201,7 @@ jobs:
           new = m.group(1) + "python3 $(realpath kernel_platform/build/kernel/kleaf/impl/depmod_trace.py) -ae -F "
           s = pat.sub(lambda _: new, s, count=1)
           open(p, "w").write(s)
-          print("[DEPMOD-TRACE] patched kernel_modules_install.bzl")
+          print("[DEPMOD-FIX] patched kernel_modules_install.bzl")
           PYEOF
           # [STOCK-KMI] Pin common/ to exact device stock GKI commit 844001fb8721c3ee305f17a51628744997f787a0
           (cd kernel_platform/common && git fetch --depth=1 origin 844001fb8721c3ee305f17a51628744997f787a0 && git checkout -f FETCH_HEAD)

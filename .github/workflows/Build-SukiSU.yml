@@ -177,26 +177,47 @@ jobs:
           echo "=== 已删除死分支测试项目, 剩余project数: ==="
           grep -c '<project ' .repo/manifests/${{ github.event.inputs.FEIL }}.xml
           repo sync --no-tags --no-clone-bundle
-          # [DEPMOD-FIX] replace KernelModulesInstall depmod command with a
-          # standalone script calling runner kmod depmod (/usr/sbin/depmod).
-          /usr/sbin/depmod --version 2>&1 || true
-          cat > kernel_platform/build/kernel/kleaf/impl/depmod_fix.sh <<'SHEOF'
-          #!/bin/bash
-          set -e
-          exec /usr/sbin/depmod -ae -F "${mixed_build_prefix}System.map" -b "${real_modules_staging_dir}" "${kernelrelease}"
-          SHEOF
-          chmod +x kernel_platform/build/kernel/kleaf/impl/depmod_fix.sh
+          # [STOCK-KMI-BUILD-FIX] align stock common/BUILD.bazel with Kleaf conventions
+          # used by the successful c1102892bf2e baseline:
+          # 1) write_file out paths and gki_system_dlkm_modules label form
+          # 2) restore oplus DDK headers allowlist (filegroup + linux_includes_oplus)
           python3 - <<'PYEOF'
-          p = "kernel_platform/build/kernel/kleaf/impl/kernel_modules_install.bzl"
+          p = "kernel_platform/common/BUILD.bazel"
           s = open(p).read()
-          import re
-          pat = re.compile(r"^([ \t]*)depmod -ae -F .+$", re.M)
-          m = pat.search(s)
-          assert m, "depmod anchor missing; lines=" + repr([l for l in s.splitlines() if "depmod" in l.lower()][:10])
-          new = m.group(1) + "bash $(realpath kernel_platform/build/kernel/kleaf/impl/depmod_fix.sh)"
-          s = pat.sub(lambda _: new, s, count=1)
+          reps = [
+            ('out = "gki/aarch64/system_dlkm_modules"', 'out = "android/gki_system_dlkm_modules_arm64"'),
+            ('out = "gki/x86_64/system_dlkm_modules"', 'out = "android/gki_system_dlkm_modules_x86_64"'),
+            ('gki_system_dlkm_modules = ":gki_system_dlkm_modules_arm64"', 'gki_system_dlkm_modules = "android/gki_system_dlkm_modules_arm64"'),
+            ('gki_system_dlkm_modules = ":gki_system_dlkm_modules_x86_64"', 'gki_system_dlkm_modules = "android/gki_system_dlkm_modules_x86_64"'),
+          ]
+          for a, b in reps:
+            assert a in s, "missing: " + a
+            s = s.replace(a, b)
+          if "all_headers_allowlist_common_globs_oplus" not in s:
+            mark = "# DDK headers allowlist. This is the list of all headers and include"
+            assert mark in s, "missing DDK headers allowlist marker"
+            oplus = """# oplus modules depend on ack need headers add here
+          # globs() for all architectures
+          filegroup(
+              name = "all_headers_allowlist_common_globs_oplus",
+              srcs = glob([
+                  "kernel/**/*.h",
+                  "fs/**/*.h",
+                  "mm/*.h",
+              ]),
+              visibility = ["//visibility:private"],
+          )
+          # oplus modules depend on ack need directory add here
+          linux_includes_oplus = [
+          ]
+
+          """
+            s = s.replace(mark, oplus + mark, 1)
+            s = s.replace('":xhci_headers",', '":xhci_headers",\n\t":all_headers_allowlist_common_globs_oplus",', 1)
+            s = s.replace('        "include/uapi",\n    ],', '        "include/uapi",\n    ] + linux_includes_oplus,', 1)
+            print("[STOCK-KMI-BUILD-FIX] restored oplus DDK headers allowlist")
           open(p, "w").write(s)
-          print("[DEPMOD-FIX] patched kernel_modules_install.bzl -> depmod_fix.sh")
+          print("[STOCK-KMI-BUILD-FIX] patched common/BUILD.bazel")
           PYEOF
           # [STOCK-KMI] Pin common/ to exact device stock GKI commit 844001fb8721c3ee305f17a51628744997f787a0
           (cd kernel_platform/common && git fetch --depth=1 origin 844001fb8721c3ee305f17a51628744997f787a0 && git checkout -f FETCH_HEAD)

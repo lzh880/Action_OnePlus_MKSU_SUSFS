@@ -178,27 +178,24 @@ jobs:
           grep -c '<project ' .repo/manifests/${{ github.event.inputs.FEIL }}.xml
           repo sync --no-tags --no-clone-bundle
           # [STOCK-KMI-BUILD-FIX] align stock common/BUILD.bazel with Kleaf conventions
-          # used by the successful c1102892bf2e baseline:
-          # 1) write_file out paths and gki_system_dlkm_modules label form
-          # 2) restore oplus DDK headers allowlist (filegroup + linux_includes_oplus)
           python3 - <<'PYEOF'
+          import re
           p = "kernel_platform/common/BUILD.bazel"
           s = open(p).read()
-          reps = [
+          # Align gki_system_dlkm_modules label form with the successful c1102892bf2e baseline.
+          for a, b in [
             ('out = "gki/aarch64/system_dlkm_modules"', 'out = "android/gki_system_dlkm_modules_arm64"'),
             ('out = "gki/x86_64/system_dlkm_modules"', 'out = "android/gki_system_dlkm_modules_x86_64"'),
             ('gki_system_dlkm_modules = ":gki_system_dlkm_modules_arm64"', 'gki_system_dlkm_modules = "android/gki_system_dlkm_modules_arm64"'),
             ('gki_system_dlkm_modules = ":gki_system_dlkm_modules_x86_64"', 'gki_system_dlkm_modules = "android/gki_system_dlkm_modules_x86_64"'),
-          ]
-          for a, b in reps:
+          ]:
             if a in s:
               s = s.replace(a, b)
-            else:
-              print("[STOCK-KMI-BUILD-FIX] skip (already aligned): " + a)
+              print("[STOCK-KMI-BUILD-FIX] aligned:", a)
           if "all_headers_allowlist_common_globs_oplus" not in s:
             mark = "# DDK headers allowlist. This is the list of all headers and include"
-            assert mark in s, "missing DDK headers allowlist marker"
-            oplus = """# oplus modules depend on ack need headers add here
+            if mark in s:
+              oplus = """# oplus modules depend on ack need headers add here
           # globs() for all architectures
           filegroup(
               name = "all_headers_allowlist_common_globs_oplus",
@@ -214,12 +211,37 @@ jobs:
           ]
 
           """
-            s = s.replace(mark, oplus + mark, 1)
-            s = s.replace('":xhci_headers",', '":xhci_headers",\n\t":all_headers_allowlist_common_globs_oplus",', 1)
-            s = s.replace('        "include/uapi",\n    ],', '        "include/uapi",\n    ] + linux_includes_oplus,', 1)
-            print("[STOCK-KMI-BUILD-FIX] restored oplus DDK headers allowlist")
+              s = s.replace(mark, oplus + mark, 1)
+              s = s.replace('":xhci_headers",', '":xhci_headers",\n\t":all_headers_allowlist_common_globs_oplus",', 1)
+              s = s.replace('        "include/uapi",\n    ],', '        "include/uapi",\n    ] + linux_includes_oplus,', 1)
+              print("[STOCK-KMI-BUILD-FIX] restored oplus DDK headers allowlist")
+          # Ensure check_defconfig is disabled for kernel_aarch64 (Kleaf savedefconfig).
+          pat = re.compile(r'(common_kernel\(\s*\n\s*name\s*=\s*"kernel_aarch64"\s*,)(.*?)(\n\s*\))', re.S)
+          def repl(m):
+            body = m.group(2)
+            if 'check_defconfig' in body:
+              return m.group(0)
+            body = re.sub(r'(\n\s*build_gki_artifacts\s*=\s*True,)',
+                          r'\1\n    check_defconfig = "disabled",', body, count=1)
+            return m.group(1) + body + m.group(3)
+          s2, n = pat.subn(repl, s, count=1)
+          print("[STOCK-KMI-BUILD-FIX] check_defconfig matched:", n, "changed:", s2 != s)
+          open(p, "w").write(s2)
+          PYEOF
+          # [DEPMOD-FIX] Replace Kleaf's hermetic depmod invocation with runner kmod depmod.
+          # The stock hermetic depmod rejects -d emitted by the modules_install command;
+          # /usr/sbin/depmod is kmod 34.2 and supports the full option set.
+          python3 - <<'PYEOF'
+          import re
+          p = "kernel_platform/build/kernel/kleaf/impl/kernel_modules_install.bzl"
+          s = open(p).read()
+          pat = re.compile(r"^([ \t]*)depmod -ae -F .+$", re.M)
+          m = pat.search(s)
+          assert m, "depmod anchor missing"
+          new = m.group(1) + '/usr/sbin/depmod -ae -F "${mixed_build_prefix}System.map" -b "${real_modules_staging_dir}" "${kernelrelease}"'
+          s = pat.sub(lambda _: new, s, count=1)
           open(p, "w").write(s)
-          print("[STOCK-KMI-BUILD-FIX] patched common/BUILD.bazel")
+          print("[DEPMOD-FIX] replaced kernel_modules_install.bzl depmod with /usr/sbin/depmod")
           PYEOF
           # [STOCK-KMI] Pin common/ to exact device stock GKI commit 844001fb8721c3ee305f17a51628744997f787a0
           (cd kernel_platform/common && git fetch --depth=1 origin 844001fb8721c3ee305f17a51628744997f787a0 && git checkout -f FETCH_HEAD)

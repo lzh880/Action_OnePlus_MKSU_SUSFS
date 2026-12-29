@@ -234,9 +234,9 @@ jobs:
           import re
           p = "kernel_platform/build/kernel/kleaf/impl/kernel_modules_install.bzl"
           s = open(p).read()
-          anchor = '              # Run depmod\n'
+          anchor = '             # Run depmod\n'
           assert anchor in s, "Run depmod anchor missing"
-          hook = '              depmod() { echo "[DEPMOD-CALL] $*" >&2; /usr/sbin/depmod "$@"; }\n'
+          hook = '             depmod() { echo "[DEPMOD-CALL] $*" >&2; /usr/sbin/depmod "$@"; }\n'
           s = s.replace(anchor, anchor + hook, 1)
           open(p, "w").write(s)
           print("[DEPMOD-FIX v9] installed depmod argv logger in kernel_modules_install.bzl")

@@ -238,7 +238,7 @@ jobs:
           pat = re.compile(r"^([ \t]*)depmod -ae -F .+$", re.M)
           m = pat.search(s)
           assert m, "depmod anchor missing"
-          new = m.group(1) + '/usr/sbin/depmod -ae -F "${mixed_build_prefix}System.map" -b "${real_modules_staging_dir}" "${kernelrelease}"'
+          new = m.group(1) + '/usr/sbin/depmod -ae -F "$' + '{' + '{mixed_build_prefix}}System.map" -b "$' + '{' + '{real_modules_staging_dir}}" "$' + '{' + '{kernelrelease}}"'
           s = pat.sub(lambda _: new, s, count=1)
           open(p, "w").write(s)
           print("[DEPMOD-FIX] replaced kernel_modules_install.bzl depmod with /usr/sbin/depmod")

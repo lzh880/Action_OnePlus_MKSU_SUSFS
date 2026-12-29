@@ -228,36 +228,6 @@ jobs:
           print("[STOCK-KMI-BUILD-FIX] check_defconfig matched:", n, "changed:", s2 != s)
           open(p, "w").write(s2)
           PYEOF
-          # [DEPMOD-FIX v10] Route every depmod call in KernelModulesInstall and
-          # build_utils.sh through an argv-logging wrapper backed by runner kmod depmod.
-          cat > /usr/local/bin/depmod-nova-wrapper <<'WEOF'
-          #!/bin/bash
-          echo DEPMOD-CALL-ARGV "$@" >&2
-          exec /usr/sbin/depmod "$@"
-          WEOF
-          chmod +x /usr/local/bin/depmod-nova-wrapper
-          python3 - <<'PYEOF'
-          p = "kernel_platform/build/kernel/kleaf/impl/kernel_modules_install.bzl"
-          s = open(p).read()
-          assert 'depmod -ae -F ' in s, "kernel_modules_install depmod anchor missing"
-          s = s.replace('depmod -ae -F ', '/usr/local/bin/depmod-nova-wrapper -ae -F ', 1)
-          open(p, "w").write(s)
-          print("[DEPMOD-FIX v10] patched kernel_modules_install.bzl")
-
-          p = "kernel_platform/build/kernel/kleaf/impl/kernel_env.bzl"
-          s = open(p).read()
-          assert "export DEPMOD=depmod" in s, "kernel_env DEPMOD anchor missing"
-          s = s.replace("export DEPMOD=depmod", "export DEPMOD=/usr/local/bin/depmod-nova-wrapper", 1)
-          open(p, "w").write(s)
-          print("[DEPMOD-FIX v10] patched kernel_env.bzl")
-
-          p = "kernel_platform/build/kernel/build_utils.sh"
-          s = open(p).read()
-          assert 'depmod $2 -F ' in s, "build_utils depmod anchor missing"
-          s = s.replace('depmod $2 -F ', '/usr/local/bin/depmod-nova-wrapper $2 -F ', 1)
-          open(p, "w").write(s)
-          print("[DEPMOD-FIX v10] patched build_utils.sh")
-          PYEOF
           # [STOCK-KMI] Pin common/ to exact device stock GKI commit 844001fb8721c3ee305f17a51628744997f787a0
           (cd kernel_platform/common && git fetch --depth=1 origin 844001fb8721c3ee305f17a51628744997f787a0 && git checkout -f FETCH_HEAD)
           echo "[STOCK-KMI] common -> $(cd kernel_platform/common && git rev-parse HEAD)"
@@ -293,10 +263,10 @@ jobs:
           if [ -f common/scripts/setlocalversion ]; then
             cat > common/scripts/setlocalversion <<'SLEOF'
           #!/bin/sh
-          echo "-android16-5-g844001fb8721-ab14552068-4k"
+          echo "6.12.38-android16-5-g844001fb8721-ab14552068-4k"
           SLEOF
             chmod +x common/scripts/setlocalversion
-            echo "[STOCK-KMI] release locked to -android16-5-g844001fb8721-ab14552068-4k"
+            echo "[STOCK-KMI] release locked to 6.12.38-android16-5-g844001fb8721-ab14552068-4k"
           fi
           echo "[STOCK-KMI] skip dirty commit after pin"
 

@@ -2309,6 +2309,16 @@ static s32 __zq_slider_max(u32 cid)
         (cid >= 64 && cid <= 71) || cid == 48 || cid == 49)
         return 100;
     if (cid == 143) return 1000;
+    /* v9 VV tracking slider ranges (step=10, see __zq_slider_step_size) */
+    if (cid >= 334 && cid <= 338) return 100;   /* hip/scope/sniper/sg/crossbow range % */
+    if (cid >= 339 && cid <= 343) return 600;   /* range distance m */
+    if (cid >= 344 && cid <= 349) return 100;   /* per-weapon hit probability % */
+    if (cid >= 350 && cid <= 352) return 4;     /* aim part 0..4 */
+    if (cid == 354) return 100;                 /* bow lead */
+    if (cid == 364) return 100;                 /* tracking circle size % */
+    if (cid == 367) return 100;                 /* soft lock prob % */
+    if (cid == 368) return 100;                 /* soft lock step */
+    if (cid == 369) return 4;                   /* tracking priority */
     if (cid == 120) return 600000;
     if (cid == 121) return 800000;
     if (cid == 122) return 100000;
@@ -2316,7 +2326,9 @@ static s32 __zq_slider_max(u32 cid)
 }
 static s32 __zq_slider_step_size(u32 cid)
 {
-    if (cid == 141 || cid == 143 || cid == 147) return 10;
+    if (cid == 141 || cid == 143 || cid == 147 ||
+        (cid >= 334 && cid <= 352) || cid == 354 || cid == 364 ||
+        cid == 367 || cid == 368 || cid == 369) return 10;
     if (cid == 103 || cid == 106 || cid == 109 || cid == 112 ||
         cid == 120 || cid == 121 || cid == 122) return 1000; /* Q16 0.015 */
     return 1;
@@ -2943,6 +2955,11 @@ static void __zq_vv_paint_menu(struct iosys_map *map,
     __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + __ZQ_SIDE_W + 8,
                          __ZQ_PANEL_Y + 6, "VV 神力", val);
     __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + __ZQ_SIDE_W + 96,
+                         __ZQ_PANEL_Y + 6,
+                         __zq_cfg_get(__NC_TRK_MODE) ? "危险模式" : "安全模式",
+                         __zq_cfg_get(__NC_TRK_MODE) ?
+                         __zq_pixel(__ZQ_VV_ON, fourcc) : txt);
+    __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + __ZQ_SIDE_W + 168,
                          __ZQ_PANEL_Y + 6, __vv_rail_names[page], txt);
     __zq_draw_menu_small(map, fb, __ZQ_PANEL_X + __ZQ_SIDE_W + 230,
                          __ZQ_PANEL_Y + 6, __zq_vv_cfg_msg, val);
@@ -3348,6 +3365,18 @@ static bool __zq_vv_touch(int x, int y, int dy)
         __zq_vv_set_msg(nv ? "HUMAN HAND ON" : "HUMAN HAND OFF");
         return true;
     }
+    if (it->cfg_id == __NC_TRK_MODE) {
+        s32 nv = __zq_cfg_get(__NC_TRK_MODE) ? 0 : 1;
+        __zq_cfg_set(__NC_TRK_MODE, nv);
+        __zq_vv_set_msg(nv ? "SAFE MODE: NO TRACK" : "DANGER MODE: TRACK ON");
+        return true;
+    }
+    /* Safe mode hard gate: tracking switches and sliders have no effect. */
+    if (!__zq_cfg_get(__NC_TRK_MODE) &&
+        it->cfg_id >= __NC_TRK_ENABLE && it->cfg_id <= __NC_TRK_PRI) {
+        __zq_vv_set_msg("SAFE MODE: SWITCH TO DANGER");
+        return true;
+    }
     if (it->kind == 1) {
         half = (int)((u32)x - cx) % (int)__VV_CARD_W;
         __zq_slider_step(it->cfg_id, half >= (int)__VV_CARD_W / 2 ? 1 : -1);
@@ -3356,6 +3385,8 @@ static bool __zq_vv_touch(int x, int y, int dy)
         __zq_cfg_set(it->cfg_id, nv);
         if (it->cfg_id == 12) __na_set_aim_en(nv);
         else if (it->cfg_id == 13) __na_set_recoil_en(nv);
+        else if (it->cfg_id == __NC_TRK_ENABLE)
+            __zq_vv_set_msg(nv ? "TRACK ON" : "TRACK OFF");
     }
     return true;
 }

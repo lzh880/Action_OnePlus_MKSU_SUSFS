@@ -4,7 +4,7 @@
 #ifndef NOVA_VV_LAYOUT_H
 #define NOVA_VV_LAYOUT_H
 
-#define __VV_RAILS 10
+#define __VV_RAILS 9
 static const char *const __vv_rail_names[__VV_RAILS] = {
     "主页",
     "绘制",
@@ -13,7 +13,6 @@ static const char *const __vv_rail_names[__VV_RAILS] = {
     "物资",
     "自定义",
     "调节",
-    "追踪",
     "VV",
     "解密",
 };
@@ -22,12 +21,11 @@ struct __vv_item { u16 cfg_id; u8 kind; const char *label; };
 struct __vv_card { const char *title; const struct __vv_item *items; u8 n; };
 
 static const struct __vv_item __vv_c_0_0[] = {
-    { 332, 0, "危险模式" },
     { 28, 0, "关闭菜单" },
     { 238, 0, "拖动悬浮窗" },
     { 239, 0, "固定悬浮窗" },
 };
-#define __VV_C_0_0_N 4
+#define __VV_C_0_0_N 3
 static const struct __vv_item __vv_c_0_1[] = {
     { 246, 1, "主题" },
     { 247, 1, "色调" },
@@ -256,12 +254,12 @@ static const struct __vv_item __vv_c_6_2[] = {
     { 227, 0, "固定位置" },
 };
 #define __VV_C_6_2_N 13
-static const struct __vv_item __vv_c_8_1[] = {
+static const struct __vv_item __vv_c_7_1[] = {
     { 206, 0, "列表放大" },
     { 202, 3, "配色方案" },
 };
-#define __VV_C_8_1_N 2
-static const struct __vv_item __vv_c_8_2[] = {
+#define __VV_C_7_1_N 2
+static const struct __vv_item __vv_c_7_2[] = {
     { 295, 0, "物理绘制" },
     { 297, 0, "网格" },
     { 298, 0, "原语" },
@@ -270,64 +268,16 @@ static const struct __vv_item __vv_c_8_2[] = {
     { 300, 1, "刷新" },
     { 296, 0, "导出" },
 };
-#define __VV_C_8_2_N 7
-static const struct __vv_item __vv_c_9_0[] = {
+#define __VV_C_7_2_N 7
+static const struct __vv_item __vv_c_8_0[] = {
     { 10040, 0, "闪框解密" },
     { 10041, 0, "数组解密" },
 };
-#define __VV_C_9_0_N 2
-
-/* v9: VV-style bullet tracking rail (all 36 VV tracking keys + safe/danger gate). */
-static const struct __vv_item __vv_c_7_0[] = {
-    { 333, 0, "开启追踪" },
-    { 365, 0, "强锁" },
-    { 366, 0, "软锁" },
-    { 367, 1, "软锁概率" },
-    { 368, 1, "软锁步进" },
-    { 353, 0, "预判" },
-    { 354, 1, "弓箭提前量" },
-    { 369, 1, "追踪优先" },
-    { 364, 1, "追踪圈大小" },
-    { 355, 0, "头部控制" },
-    { 356, 0, "自保控制" },
-    { 357, 0, "隐藏追踪圈" },
-    { 358, 0, "倒地追踪" },
-    { 359, 0, "人机追踪" },
-    { 360, 0, "追踪连线" },
-    { 361, 0, "烟雾不瞄" },
-    { 362, 0, "载具追踪" },
-    { 363, 0, "载具控件" },
-};
-#define __VV_C_7_0_N 18
-static const struct __vv_item __vv_c_7_1[] = {
-    { 334, 1, "腰射范围" },
-    { 335, 1, "开镜范围" },
-    { 336, 1, "狙击范围" },
-    { 337, 1, "喷子范围" },
-    { 338, 1, "弩范围" },
-    { 339, 1, "腰射距离" },
-    { 340, 1, "开镜距离" },
-    { 341, 1, "狙击距离" },
-    { 342, 1, "喷子腰射距离" },
-    { 343, 1, "喷子开镜距离" },
-};
-#define __VV_C_7_1_N 10
-static const struct __vv_item __vv_c_7_2[] = {
-    { 344, 1, "腰射概率" },
-    { 345, 1, "开镜概率" },
-    { 346, 1, "单狙概率" },
-    { 347, 1, "连狙概率" },
-    { 348, 1, "喷子概率" },
-    { 349, 1, "弩概率" },
-    { 350, 1, "追踪部位" },
-    { 351, 1, "狙击部位" },
-    { 352, 1, "喷子部位" },
-};
-#define __VV_C_7_2_N 9
+#define __VV_C_8_0_N 2
 
 static const struct __vv_card __vv_cards[__VV_RAILS][3] = {
     {
-        { "模式与悬浮窗", __vv_c_0_0, __VV_C_0_0_N },
+        { "悬浮窗操作", __vv_c_0_0, __VV_C_0_0_N },
         { "菜单外观", __vv_c_0_1, __VV_C_0_1_N },
         { "状态显示", __vv_c_0_2, __VV_C_0_2_N },
     },
@@ -362,31 +312,25 @@ static const struct __vv_card __vv_cards[__VV_RAILS][3] = {
         { "位置与载具", __vv_c_6_2, __VV_C_6_2_N },
     },
     {
-        { "追踪开关", __vv_c_7_0, __VV_C_7_0_N },
-        { "追踪范围与距离", __vv_c_7_1, __VV_C_7_1_N },
-        { "追踪概率与部位", __vv_c_7_2, __VV_C_7_2_N },
-    },
-    {
         { "", NULL, 0 },
-        { "界面设置", __vv_c_8_1, __VV_C_8_1_N },
-        { "物理与漏打", __vv_c_8_2, __VV_C_8_2_N },
+        { "界面设置", __vv_c_7_1, __VV_C_7_1_N },
+        { "物理与漏打", __vv_c_7_2, __VV_C_7_2_N },
     },
     {
-        { "解密", __vv_c_9_0, __VV_C_9_0_N },
+        { "解密", __vv_c_8_0, __VV_C_8_0_N },
         { "", NULL, 0 },
         { "", NULL, 0 },
     },
 };
 
 static const u8 __vv_card_rows[__VV_RAILS][3] = {
-    { 4, 5, 7 },
+    { 3, 5, 7 },
     { 24, 21, 12 },
     { 13, 14, 2 },
     { 1, 1 },
     { 23, 8 },
     { 1 },
     { 15, 19, 13 },
-    { 18, 10, 9 },
     { 2, 7 },
     { 2 },
 };

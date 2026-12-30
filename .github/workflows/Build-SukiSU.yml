@@ -872,7 +872,7 @@ jobs:
           fi
 
       - name: Apply patch_linux and replace Image
-        if: false # [V12] no KPM patch_linux
+        if: ${{ github.event.inputs.KPM == 'true' }} # [V12] patch_linux only when KPM requested
         if: ${{ github.event.inputs.KPM == 'true' }}
         run: |
           # Ace6T(canoe/sm8845) 用 oplus_build_kernel.sh, 输出目录非 msm-kernel-*/dist。

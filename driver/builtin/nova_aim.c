@@ -76,7 +76,6 @@
 #include <linux/pid.h>
 #include <linux/sched/task.h>
 #include <linux/mm.h>
-#include <linux/mm_types.h>     /* FOLL_WRITE for RW transient data-field write */
 #include <linux/seqlock.h>
 #include <linux/export.h>
 #include <linux/version.h>
@@ -103,7 +102,6 @@
 #include "nova_aim.h"
 #include "nova_target.h"
 #include "nova_cfg.h"
-#include "nova_track.h"
 #include "nova_loot.h"
 #include "nova_loot_catalog.h"
 #include "nova_weapon_icons.h"
@@ -1397,111 +1395,6 @@ static int __na_rm(unsigned long addr, void *buf, int len)
 out:
     mutex_unlock(&__na_lk);
     return ret;
-}
-
-/* ------------------------------------------------------------------ */
-/* v9: four-game independent "blind wall" bullet tracking.             */
-/* Pure RW runtime data-field transient write via access_process_vm.    */
-/* No .text / GOT / PLT / HWBP / PTE / ptrace / fd / node / module.     */
-/* Safe mode (__NC_TRK_MODE=0) and per-game so_crc=0 fail closed.       */
-/* ------------------------------------------------------------------ */
-static u32 __na_trk_last_shot;
-
-static int __na_trk_write_u32(struct task_struct *t, unsigned long addr,
-                              u32 want, u8 *saved, u32 width)
-{
-    u8 old[8] = {};
-    u8 val[8] = {};
-    int ret;
-
-    if (width != 1 && width != 2 && width != 4 && width != 8)
-        return -EINVAL;
-    ret = access_process_vm(t, addr, old, width, 0);
-    if (ret != (int)width)
-        return -EIO;
-    memcpy(saved, old, width);
-    if (width == 1) val[0] = (u8)want;
-    else if (width == 2) { val[0] = (u8)want; val[1] = (u8)(want >> 8); }
-    else if (width == 4) { val[0] = (u8)want; val[1] = (u8)(want >> 8);
-                           val[2] = (u8)(want >> 16); val[3] = (u8)(want >> 24); }
-    else { int k; for (k = 0; k < 8; k++) val[k] = (u8)(((u64)want >> (k * 8)) & 0xffu); }
-    ret = access_process_vm(t, addr, val, width, FOLL_WRITE);
-    if (ret != (int)width)
-        return -EIO;
-    return 0;
-}
-
-static void __na_trk_restore(struct task_struct *t, unsigned long addr,
-                             const u8 *saved, u32 width)
-{
-    (void)access_process_vm(t, addr, (void *)saved, width, FOLL_WRITE);
-}
-
-int __na_trk_try(unsigned long module_base, u32 so_crc, int game_id, int firing)
-{
-    struct pid *p;
-    struct task_struct *t;
-    const struct nova_trk_game *g = NULL;
-    u32 shot, prob;
-    int i, k, wrote = 0;
-
-    /* hard gate 1: safe mode -> absolutely no game-memory access */
-    if (!__ncfg_get_val || !__ncfg_get_val(__NC_TRK_MODE))
-        return 0;
-    if (!firing || !module_base || !__na_pid || !__ncfg_get_val)
-        return 0;
-    for (i = 0; i < 4; i++)
-        if (__nova_trk_games[i].game_id == (u32)game_id) { g = &__nova_trk_games[i]; break; }
-    if (!g || !g->so_crc || g->so_crc != so_crc)
-        return 0;                       /* per-game CRC fail-closed */
-    if (!__ncfg_get_val(g->cfg_enable))
-        return 0;
-    /* one decision per distinct shot (fire edge increments __na_shot_index) */
-    shot = READ_ONCE(__na_shot_index);
-    if (shot == __na_trk_last_shot)
-        return 0;
-    __na_trk_last_shot = shot;
-    prob = (u32)__ncfg_get_val(g->cfg_prob);
-    if (prob > 100u) prob = 100u;
-    /* independent per-shot probability P (30% => ~3 of 10 shots) */
-    if ((__na_rand() % 100u) >= prob)
-        return 0;
-
-    p = find_vpid(__na_pid);
-    if (!p) return 0;
-    t = pid_task(p, PIDTYPE_PID);
-    if (!t) return 0;
-    get_task_struct(t);
-    mutex_lock(&__na_lk);
-    for (k = 0; k < 4; k++) {
-        const struct nova_trk_field *f = &g->fields[k];
-        unsigned long addr;
-        u8 saved[8] = {};
-        u32 oldv = 0, want = 0;
-        if (!f->rel || !f->width) continue;
-        addr = module_base + f->rel;
-        if (f->mask) {
-            if (f->width == 1 || f->width == 2 || f->width == 4) {
-                u8 tmp[4] = {};
-                if (access_process_vm(t, addr, tmp, f->width, 0) != (int)f->width)
-                    continue;
-                oldv = (f->width == 1) ? tmp[0]
-                     : (f->width == 2) ? (u32)(tmp[0] | (tmp[1] << 8))
-                     : (u32)(tmp[0] | (tmp[1] << 8) | (tmp[2] << 16) | (tmp[3] << 24));
-                want = oldv | (1u << (f->bit & 31u));
-                if (want == oldv) continue;
-                if (!__na_trk_write_u32(t, addr, want, saved, f->width))
-                    { wrote = 1; __na_trk_restore(t, addr, saved, f->width); }
-            }
-        } else {
-            /* zero out numeric spread term for this shot, then restore */
-            if (!__na_trk_write_u32(t, addr, 0u, saved, f->width))
-                { wrote = 1; __na_trk_restore(t, addr, saved, f->width); }
-        }
-    }
-    mutex_unlock(&__na_lk);
-    put_task_struct(t);
-    return wrote;
 }
 
 /* Auto-detect the ELF load base of a mapped shared object by walking the
@@ -2896,13 +2789,6 @@ static void __na_tick(void)
     WRITE_ONCE(__na_recoil_active,
                __na_recoil_en || (__ncfg_get_val && __ncfg_get_val(__NC_REC) &&
                                   __ncfg_get_val(236)));
-    /* v9 bullet tracking: per-game independent, safe-mode gated, RW transient. */
-    if (__ncfg_get_val && __ncfg_get_val(__NC_TRK_MODE) &&
-        __ncfg_get_val(__NC_TRK_ENABLE) && READ_ONCE(__na_firing) &&
-        READ_ONCE(__na_off.module_base) && READ_ONCE(__na_off.so_crc))
-        (void)__na_trk_try(READ_ONCE(__na_off.module_base),
-                           READ_ONCE(__na_off.so_crc),
-                           READ_ONCE(__na_curgame), 1);
     __na_emit(ay + ry, ap + rp);
 }
 

@@ -528,9 +528,9 @@ jobs:
           CONFIG_FILE=./common/arch/arm64/configs/gki_defconfig
           KERNEL_VERSION="${{ github.event.inputs.KERNEL_VERSION }}"
 
-          # SukiSU Ultra config
+          # [NO-KPM] CONFIG_KSU=y kept (root built into boot, zero LKM); CONFIG_KPM/patch_linux disabled
           echo "CONFIG_KSU=y" >> "$CONFIG_FILE"
-          echo "CONFIG_KPM=y" >> "$CONFIG_FILE"
+          echo "[NO-KPM] CONFIG_KPM NOT appended; patch_linux skipped via KPM=false dispatch"
 
           # SUSFS config: 全部跳过。本方案 root 由 init_boot 提供, SUSFS 非必需;
           # 且 50_add patch 已跳过, 打开这些符号会引用不存在的内核侧 SUSFS 代码导致编译失败。
@@ -791,6 +791,11 @@ jobs:
             echo "[WARN] vmlinux not found in tree; built-in status unverified here"
           fi
           KO=$(find . -name '*.ko' 2>/dev/null | grep -iE 'nova_bi|nova_draw|nova_aim|nova_cheat' || true)
+          if [ -n "$VL" ]; then
+            KPM_SYMS=$(nm -n "$VL" 2>/dev/null | grep -c -iE "kpm_|patch_linux|susfs" || true)
+            KSU_SYMS=$(nm -n "$VL" 2>/dev/null | grep -c -i "kernelsu" || true)
+            echo "[NO-KPM] kpm/susfs symbols in vmlinux = $KPM_SYMS (expect 0); kernelsu = $KSU_SYMS (root built-in)"
+          fi
           if [ -z "$KO" ]; then
             echo "[OK] no nova .ko produced -> pure built-in, no module object"
           else
@@ -868,7 +873,7 @@ jobs:
           fi
 
       - name: Apply patch_linux and replace Image
-        if: ${{ github.event.inputs.KPM == 'true' }}
+        if: false # [NO-KPM] disabled to isolate cold-boot hang
         run: |
           # Ace6T(canoe/sm8845) 用 oplus_build_kernel.sh, 输出目录非 msm-kernel-*/dist。
           # 自动定位含 Image 的 dist 目录, 避免硬编码路径 cd 失败。
@@ -898,7 +903,7 @@ jobs:
 
       # 下载 SUSFS 模块（CI）
       - name: Download Latest SUSFS Module from CI
-        if: ${{ github.event.inputs.SUSFS_CI == 'true' }}
+        if: false # [NO-SUSFS]
         run: |
           LATEST_RUN_ID=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             "https://api.github.com/repos/sidex15/susfs4ksu-module/actions/runs?status=success" | \
@@ -917,7 +922,7 @@ jobs:
 
       # 下载 SUSFS 模块（Release）
       - name: Download Latest SUSFS Module from Release
-        if: ${{ github.event.inputs.SUSFS_CI == 'false' }}
+        if: false # [NO-SUSFS]
         run: |
           wget https://github.com/sidex15/ksu_module_susfs/releases/latest/download/ksu_module_susfs_1.5.2+.zip || echo "[WARN] SUSFS 模块下载失败(非必需)"
           [ -f ksu_module_susfs_1.5.2+.zip ] && cp ksu_module_susfs_1.5.2+.zip ./AnyKernel3/ || true

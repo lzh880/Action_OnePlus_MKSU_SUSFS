@@ -163,26 +163,6 @@ static void __ncfg_defaults_locked(void)
     __ncfg_s.aim[1].max_step = 786432;
     __ncfg_s.aim[1].hit_lo   = 26214;
     __ncfg_s.aim[1].react_ms = 60;
-    /* v9: default SAFE mode (tracking off), danger mode enables __NC_TRK_ENABLE.
-     * VV tracking knobs keep VV-like defaults; per-game offsets are loaded separately. */
-    __ncfg_s.cfg[__NC_TRK_MODE]         = 0;  /* default SAFE (0), danger=1 */
-    __ncfg_s.cfg[__NC_TRK_ENABLE]       = 1;
-    __ncfg_s.cfg[__NC_TRK_HIP_RANGE]    = 50;
-    __ncfg_s.cfg[__NC_TRK_SCOPE_RANGE]  = 70;
-    __ncfg_s.cfg[__NC_TRK_SNIPER_RANGE] = 70;
-    __ncfg_s.cfg[__NC_TRK_SG_RANGE]     = 45;
-    __ncfg_s.cfg[__NC_TRK_CROSS_RANGE]  = 60;
-    __ncfg_s.cfg[__NC_TRK_HIP_DIST]     = 100;
-    __ncfg_s.cfg[__NC_TRK_SCOPE_DIST]   = 300;
-    __ncfg_s.cfg[__NC_TRK_SNIPER_DIST]  = 300;
-    __ncfg_s.cfg[__NC_TRK_SG_HIP_DIST]  = 50;
-    __ncfg_s.cfg[__NC_TRK_SG_ADS_DIST]  = 80;
-    __ncfg_s.cfg[__NC_TRK_HIP_PROB]     = 30;
-    __ncfg_s.cfg[__NC_TRK_SCOPE_PROB]   = 30;
-    __ncfg_s.cfg[__NC_TRK_SNIPER_PROB]  = 30;
-    __ncfg_s.cfg[__NC_TRK_BURST_PROB]   = 30;
-    __ncfg_s.cfg[__NC_TRK_SG_PROB]      = 30;
-    __ncfg_s.cfg[__NC_TRK_CROSS_PROB]   = 30;
     __ncfg_s.crc32 = __ncfg_crc(&__ncfg_s,
                         offsetof(struct nova_cfg_store, crc32));
 }

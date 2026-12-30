@@ -22,10 +22,10 @@ typedef int32_t  s32;
 #endif
 
 #define NOVA_CFG_MAGIC   0x4E564346u   /* 'NVCF' */
-#define NOVA_CFG_VERSION 8u     /* v8: aim trigger mode (fire / scope / scope+fire) */
+#define NOVA_CFG_VERSION 9u     /* v9: VV-style bullet tracking (safe/danger mode + 36 keys) */
 #define NOVA_CFG_PATH    "/data/local/tmp/nova_cfg.bin"
 
-#define NOVA_CFG_N        332    /*     /   cfg id 0..331 */
+#define NOVA_CFG_N        370    /*     /   cfg id 0..369 */
 #define NOVA_CUSTOM_N     24     /*        /         24   */
 #define NOVA_CUSTOM_LEN   24     /*    ASCII          */
 #define NOVA_PALETTE_N    10     /*          */
@@ -236,6 +236,45 @@ enum {
     __NC_HUMANHAND = 330, /* human-like hand: slow smooth follow + micro tremor */
     /* v8: VV aim trigger mode: 0=fire only, 1=scope only, 2=scope+fire */
     __NC_AIM_TRIG = 331,
+    /* v9: safe/danger mode + VV bullet tracking keys 332..369 */
+    __NC_TRK_MODE      = 332,     /* 0=safe (no tracking), 1=danger (tracking allowed) */
+    __NC_TRK_ENABLE    = 333,     /* ##track_enable */
+    __NC_TRK_HIP_RANGE = 334,     /* ##track_hip_range */
+    __NC_TRK_SCOPE_RANGE = 335,   /* ##track_scope_range */
+    __NC_TRK_SNIPER_RANGE = 336,  /* ##track_sniper_range */
+    __NC_TRK_SG_RANGE  = 337,     /* ##track_sg_range */
+    __NC_TRK_CROSS_RANGE = 338,   /* ##track_crossbow_range */
+    __NC_TRK_HIP_DIST  = 339,     /* ##track_hip_dist */
+    __NC_TRK_SCOPE_DIST = 340,    /* ##track_scope_dist */
+    __NC_TRK_SNIPER_DIST = 341,   /* ##track_sniper_dist */
+    __NC_TRK_SG_HIP_DIST = 342,   /* ##track_sg_hip_dist */
+    __NC_TRK_SG_ADS_DIST = 343,   /* ##track_sg_ads_dist */
+    __NC_TRK_HIP_PROB  = 344,     /* ##track_hip_prob */
+    __NC_TRK_SCOPE_PROB = 345,    /* ##track_scope_prob */
+    __NC_TRK_SNIPER_PROB = 346,   /* ##track_single_sniper_prob */
+    __NC_TRK_BURST_PROB = 347,    /* ##track_burst_sniper_prob */
+    __NC_TRK_SG_PROB   = 348,     /* ##track_sg_prob */
+    __NC_TRK_CROSS_PROB = 349,    /* ##track_crossbow_prob */
+    __NC_TRK_PART      = 350,     /* ##track_part */
+    __NC_TRK_SNIPER_PART = 351,   /* ##track_sniper_part */
+    __NC_TRK_SG_PART   = 352,     /* ##track_sg_part */
+    __NC_TRK_NEW_PRED  = 353,     /* ##track_new_pred */
+    __NC_TRK_BOW_LEAD  = 354,     /* ##bow_lead */
+    __NC_TRK_HEAD_CTRL = 355,     /* ##track_head_control */
+    __NC_TRK_SELF_PROTECT = 356,  /* ##track_self_protect_control */
+    __NC_TRK_HIDE      = 357,     /* ##track_hide */
+    __NC_TRK_DOWN      = 358,     /* ##track_down */
+    __NC_TRK_BOT       = 359,     /* ##track_bot */
+    __NC_TRK_LINE      = 360,     /* ##track_line */
+    __NC_TRK_NOSMOKE   = 361,     /* ##track_nosmoke */
+    __NC_TRK_VEHICLE   = 362,     /* ##track_vehicle */
+    __NC_TRK_VEHICLE_CTRL = 363,  /* ##track_vehicle_ctrl */
+    __NC_TRK_CIRCLE_SIZE = 364,   /* ##circle_ctrl_size */
+    __NC_TRK_HARD_LOCK = 365,     /* ##hard_lock */
+    __NC_TRK_SOFT_LOCK = 366,     /* ##soft_lock */
+    __NC_TRK_SOFT_PROB = 367,     /* ##soft_lock_prob */
+    __NC_TRK_SOFT_STEP = 368,     /* ##soft_lock_step */
+    __NC_TRK_PRI       = 369,     /* ##track_pri / non-down nearest-first */
 };
 
 /* VV (vvpro-1.sh) 1:1 config id mapping -- 153..329 */

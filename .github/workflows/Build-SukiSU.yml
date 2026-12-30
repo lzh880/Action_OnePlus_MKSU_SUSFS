@@ -122,7 +122,7 @@ jobs:
         with:
           root-reserve-mb: 8192
           temp-reserve-mb: 2048
-          swap-size-mb: 16384
+          swap-size-mb: 8192
           remove-dotnet: 'true'
           remove-android: 'true'
           remove-haskell: 'true'
@@ -271,10 +271,27 @@ jobs:
           echo "[STOCK-KMI] skip dirty commit after pin"
 
       # 添加 SukiSU Nova (Ultra 正统续作, 内置 KPM 隐藏驱动能力)
-      # [NO-KSU] root 由 init_boot_a 的 KSU LKM 提供，新 Image 不内置 KernelSU
-      - name: Skip KernelSU-SukiSU Nova (root via init_boot LKM)
+      - name: Add KernelSU-SukiSU Nova
+        if: false # [V12] root via init_boot LKM; no builtin KSU
         run: |
-          echo "[NO-KSU] SukiSU-Nova kernel source NOT cloned; no drivers/kernelsu symlink; CONFIG_KSU stays off"
+          cd kernel_workspace/kernel_platform
+          # 官方 setup.sh 内部 clone 自建服务器 git.zako.shirkneko.top:20004，CI 上不可达(set -eu 直接挂)。
+          # 改用 GitHub 官方源手动等价执行 setup.sh 的 initialize_variables + setup_kernelsu 逻辑。
+          git clone https://github.com/SukiSU-Nova/SukiSU-Nova.git KernelSU
+          cd ./KernelSU
+          KSU_TAG=$(git describe --abbrev=0 --tags)
+          git checkout "$KSU_TAG"
+          echo "KSU_TAG=$KSU_TAG" >> $GITHUB_ENV
+          KSU_VERSION=$(expr $(/usr/bin/git rev-list --count main) "+" 10606)
+          echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
+          export KSU_VERSION=$KSU_VERSION
+          sed -i "s/DKSU_VERSION=12800/DKSU_VERSION=${KSU_VERSION}/" kernel/Makefile
+          cd ..
+          # 等价 setup.sh：建 kernelsu 软链 + Makefile/Kconfig 条目(Ace6T 驱动目录为 common/drivers)
+          ln -sf "$(realpath --relative-to=common/drivers KernelSU/kernel)" common/drivers/kernelsu
+          grep -q "kernelsu" common/drivers/Makefile || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> common/drivers/Makefile
+          grep -q 'source "drivers/kernelsu/Kconfig"' common/drivers/Kconfig || sed -i "/endmenu/i\source \"drivers/kernelsu/Kconfig\"" common/drivers/Kconfig
+          echo "[+] SukiSU-Nova setup done from GitHub source (tag=$KSU_TAG)"
 
       - name: Inject built-in nova drivers (multi)
         run: |
@@ -303,6 +320,8 @@ jobs:
             for hfile in "$SRC"/nova_*.h; do
               [ -f "$hfile" ] && cp "$hfile" "$dstdir/"
             done
+            KSU_SYMS=$(nm -n "$VL" 2>/dev/null | grep -c -iE "kernelsu|ksu_|susfs|kpm_" || true)
+            echo "[V12] kernelsu/susfs/kpm symbols in vmlinux = $KSU_SYMS (expect 0)"
             # 配套 Makefile: 优先 Makefile.<base>, 否则用通用 obj-y
             if [ -f "$SRC/Makefile.${base}" ]; then
               cp "$SRC/Makefile.${base}" "$dstdir/Makefile"
@@ -376,10 +395,116 @@ jobs:
           echo "--- injected source dirs ---"
           ls -ld drivers/nova_*/
 
-      # [NO-SUSFS] 不拷贝 susfs4ksu 内核侧补丁文件，保持 stock 内核源码原样
-      - name: Skip SukiSU Ultra / SUSFS kernel patches
+      - name: Apply Patches SukiSU Ultra
+        if: false # [V12] no SUSFS kernel patches
         run: |
-          echo "[NO-SUSFS] susfs4ksu kernel_patches fs/include NOT applied; stock kernel source preserved"
+          cd kernel_workspace
+          KWS="$GITHUB_WORKSPACE/kernel_workspace"
+          git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}
+          git clone https://github.com/SukiSU-Nova/SukiSU_patch.git
+          cd kernel_platform
+          echo "正在给内核打susfs补丁"
+          cp ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch ./common/
+          cp ../susfs4ksu/kernel_patches/fs/* ./common/fs/
+          cp ../susfs4ksu/kernel_patches/include/linux/* ./common/include/linux/
+
+          if [ "${{ github.event.inputs.ZRAM }}" = "true" ]; then
+          echo "正在给内核打zram补丁"
+          cp -r ../SukiSU_patch/other/zram/lz4k/include/linux/* ./common/include/linux
+          cp -r ../SukiSU_patch/other/zram/lz4k/lib/* ./common/lib
+          cp -r ../SukiSU_patch/other/zram/lz4k/crypto/* ./common/crypto
+          cp -r ../SukiSU_patch/other/zram/lz4k_oplus ./common/lib/
+          fi
+
+          # ---- KernelSU 侧 SUSFS 集成 (10_enable patch) ----
+          # config KSU_SUSFS* 定义在这个 patch 的 kernel/Kconfig 里。不打则符号无定义,
+          # Kleaf 的 savedefconfig 会把 defconfig 里这些符号全部丢弃 -> SUSFS 失效。
+          # 应用后无论结果如何都补齐 Kconfig 符号, 保证 savedefconfig 保留 + susfs.o 编进。
+          echo "[SKIP] 10_enable_susfs_for_ksu.patch: 本方案 root 由 init_boot 提供, SUSFS 非必需, 跳过以避免 fuzz 打歪 KSU 源码。"
+
+          KSU_KCFG="$KWS/kernel_platform/KernelSU/kernel/Kconfig"
+          if [ -f "$KSU_KCFG" ] && ! grep -q '^config KSU_SUSFS$' "$KSU_KCFG"; then
+            echo "补写 SUSFS Kconfig 符号定义 -> $KSU_KCFG"
+            cat >> "$KSU_KCFG" <<'SUSFSEOF'
+
+          config KSU_SUSFS
+          	bool "KSU SUSFS"
+          	default n
+          config KSU_SUSFS_HAS_MAGIC_MOUNT
+          	bool "SUSFS magic mount"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_PATH
+          	bool "SUS_PATH"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_MOUNT
+          	bool "SUS_MOUNT"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT
+          	bool "auto add SUS for KSU default mount"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT
+          	bool "auto add SUS for bind mount"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_KSTAT
+          	bool "SUS_KSTAT"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_OVERLAYFS
+          	bool "SUS_OVERLAYFS"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_TRY_UMOUNT
+          	bool "TRY_UMOUNT"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT
+          	bool "auto try umount for bind mount"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SPOOF_UNAME
+          	bool "SPOOF_UNAME"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_ENABLE_LOG
+          	bool "SUSFS_ENABLE_LOG"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+          	bool "HIDE_KSU_SUSFS_SYMBOLS"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+          	bool "SPOOF_CMDLINE_OR_BOOTCONFIG"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_OPEN_REDIRECT
+          	bool "OPEN_REDIRECT"
+          	depends on KSU_SUSFS
+          	default n
+          config KSU_SUSFS_SUS_MAP
+          	bool "SUS_MAP"
+          	depends on KSU_SUSFS
+          	default n
+          SUSFSEOF
+            echo "[OK] SUSFS Kconfig symbols ensured"
+          fi
+
+          # 内核侧 50 patch: 这个 patch 是把原版内核源码(common/fs/*, security/* 等)
+          # 改成 susfs 版的唯一来源(susfs4ksu 的 kernel_patches/fs 只有 susfs.c,
+          # 并没有 base.c/task_mmu.c/exec.c 可直接覆盖)。
+          # ★必须用 -F5 fuzz★: run1(-F5) 已验证所有 include/extern hunk 成功
+          #   (base.c Hunk#1@100 fuzz2、hooks.c Hunk#1@109 fuzz2、exec.c Hunk#1@70 fuzz3),
+          #   无 SUSFS_IS_*/susfs_* 符号错误。降 -F0 会让这些 include/extern hunk 失败,
+          #   调用点却成功 -> undeclared 崩溃(run2/run3 已证实)。
+          #   task_mmu.c 的 fuzz 污染来自 69_hide_stuff.patch(已在上一步跳过), 与此 patch 无关。
+          cd ./common
+          echo "[SKIP] 50_add SUSFS patch: 其 fs/proc/task_mmu.c hunk 用 fuzz3 打到无 vma 变量的函数, 编译报 'use of undeclared identifier vma'; 本方案 root 由 init_boot 提供, SUSFS 非必需, 跳过。"
+          echo "完成"
 
       - name: Apply Hide Stuff Patches
         run: |
@@ -407,8 +532,9 @@ jobs:
           CONFIG_FILE=./common/arch/arm64/configs/gki_defconfig
           KERNEL_VERSION="${{ github.event.inputs.KERNEL_VERSION }}"
 
-          # [NO-KSU/KPM] root via init_boot LKM; kernel built-in KSU/KPM/SUSFS kept OFF
-          echo "[NO-KSU] CONFIG_KSU / CONFIG_KPM not appended to $CONFIG_FILE"
+          # SukiSU Ultra config
+          # [V12] CONFIG_KSU omitted (root via init_boot LKM)
+          # [V12] CONFIG_KPM omitted
 
           # SUSFS config: 全部跳过。本方案 root 由 init_boot 提供, SUSFS 非必需;
           # 且 50_add patch 已跳过, 打开这些符号会引用不存在的内核侧 SUSFS 代码导致编译失败。
@@ -669,10 +795,6 @@ jobs:
             echo "[WARN] vmlinux not found in tree; built-in status unverified here"
           fi
           KO=$(find . -name '*.ko' 2>/dev/null | grep -iE 'nova_bi|nova_draw|nova_aim|nova_cheat' || true)
-          if [ -n "$VL" ]; then
-            KSU_SYMS=$(nm -n "$VL" 2>/dev/null | grep -c -iE "kernelsu|ksu_|susfs|kpm_" || true)
-            echo "[NO-KSU] kernelsu/susfs/kpm symbols in vmlinux = $KSU_SYMS (expect 0)"
-          fi
           if [ -z "$KO" ]; then
             echo "[OK] no nova .ko produced -> pure built-in, no module object"
           else
@@ -750,7 +872,7 @@ jobs:
           fi
 
       - name: Apply patch_linux and replace Image
-        if: false # [NO-KPM] disabled
+        if: ${{ github.event.inputs.KPM == 'true' }}
         run: |
           # Ace6T(canoe/sm8845) 用 oplus_build_kernel.sh, 输出目录非 msm-kernel-*/dist。
           # 自动定位含 Image 的 dist 目录, 避免硬编码路径 cd 失败。
@@ -780,7 +902,7 @@ jobs:
 
       # 下载 SUSFS 模块（CI）
       - name: Download Latest SUSFS Module from CI
-        if: false # [NO-SUSFS] disabled
+        if: ${{ github.event.inputs.SUSFS_CI == 'true' }}
         run: |
           LATEST_RUN_ID=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             "https://api.github.com/repos/sidex15/susfs4ksu-module/actions/runs?status=success" | \
@@ -799,7 +921,7 @@ jobs:
 
       # 下载 SUSFS 模块（Release）
       - name: Download Latest SUSFS Module from Release
-        if: false # [NO-SUSFS] disabled
+        if: ${{ github.event.inputs.SUSFS_CI == 'false' }}
         run: |
           wget https://github.com/sidex15/ksu_module_susfs/releases/latest/download/ksu_module_susfs_1.5.2+.zip || echo "[WARN] SUSFS 模块下载失败(非必需)"
           [ -f ksu_module_susfs_1.5.2+.zip ] && cp ksu_module_susfs_1.5.2+.zip ./AnyKernel3/ || true

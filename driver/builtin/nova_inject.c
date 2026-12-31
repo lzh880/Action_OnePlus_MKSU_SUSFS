@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+﻿/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * nova_inject.c - ZERO-MEMORY in-kernel INPUT executor (view turn + fire).
  *
@@ -59,7 +59,7 @@
  *      hook   ,   ). */
 #ifndef __NI_TOUCH_NAME
 /*      2026-12-23 (getevent -il /dev/input/event5):         touchpanel */
-#define __NI_TOUCH_NAME   "touchpanel"
+#define __NI_TOUCH_NAME   "nova_touch"
 #endif
 #ifndef __NI_VENDOR
 #define __NI_VENDOR       0x0000      /*      bus=0 vendor=0 */

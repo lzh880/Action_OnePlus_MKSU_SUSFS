@@ -104,6 +104,11 @@ static int __ni_screen_h = 2800;
 /* nova_aim.c         (Q16 rad/s)      */
 extern void __na_gr(s32 *x, s32 *y, s32 *z);
 extern u32  __na_gf(void);
+extern int  __na_game_id(void);
+static inline int __ni_touch_allowed(void)
+{
+    return __na_game_id() == 2;
+}
 
 /*    (   ) */
 static inline int __ni_rand(int lo, int hi)
@@ -116,6 +121,7 @@ static inline int __ni_rand(int lo, int hi)
  * +          .       ,    InputReader        . */
 static void __ni_emit(int x, int y, int p, int m, int mnr, int ori, int track, int down)
 {
+    if (!__ni_touch_allowed()) return;
     input_report_abs(__ni_dev, ABS_MT_SLOT, 0);
     if (track)
         input_report_abs(__ni_dev, ABS_MT_TRACKING_ID, __ni_tracking++);
@@ -143,6 +149,7 @@ static void __ni_move(int x, int y, int p, int m, int mnr, int ori)
 
 static void __ni_up(int x, int y)
 {
+    if (!__ni_touch_allowed()) return;
     input_report_abs(__ni_dev, ABS_MT_SLOT, 0);
     input_report_abs(__ni_dev, ABS_MT_POSITION_X, x);
     input_report_abs(__ni_dev, ABS_MT_POSITION_Y, y);
@@ -166,6 +173,7 @@ static int __ni_ease(u32 t_q16)
  * MOBA         __ni_moba_press/release      input_report_abs. */
 static void __ni_human_drag_to(int sx, int sy, int ex, int ey)
 {
+    if (!__ni_touch_allowed()) return;
     int steps = __NI_HUMAN_STEPS;
     int dx = ex - sx, dy = ey - sy;
     int step, ori;

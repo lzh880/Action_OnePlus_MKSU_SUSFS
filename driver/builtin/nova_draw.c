@@ -4081,6 +4081,7 @@ static int __zq_rl_begin(int x, int y)
 {
     int mx, my;
     __zq_rl_drag = 0;
+    if (!READ_ONCE(__zq_menu_open)) return 0;
     if (!__zq_cfg_get(__NC_RLIST) || __zq_cfg_get(__NC_RLIST_FX))
         return 0;
     /*   fb                   */
@@ -4875,19 +4876,19 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
         if (code == ABS_MT_TRACKING_ID && value < 0) {
             bool hit;
             if (__zq_rl_end())
-                return true;            /*     /      ,       */
+                return (READ_ONCE(__zq_swallow_en) != 0);            /*     /      ,       */
             if (__zq_sld_end())
-                return true;            /* VV numeric drag-bar done */
+                return (READ_ONCE(__zq_swallow_en) != 0);            /* VV numeric drag-bar done */
             if (__zq_cfg_get(91) || __zq_cfg_get(95)) {
                 __zq_qs_cal_done();
-                return true;            /*       ,       */
+                return (READ_ONCE(__zq_swallow_en) != 0);            /*       ,       */
             }
             if (__zq_moba_gesture) {
                 __zq_moba_gesture = 0;
                 __zq_avtr_clear();
                 if (1)
                     __ni_moba_release();    /*                    */
-                return true;                /*       ,           */
+                return (READ_ONCE(__zq_swallow_en) != 0);                /*       ,           */
             }
             hit = __zq_on_touch_up();
             return (__zq_swallow_en && hit);
@@ -4912,19 +4913,19 @@ static bool __zq_flt(struct input_handle *h, unsigned int type,
                 if (__na_set_fire)
                     __na_set_fire(0);
                 if (__zq_rl_end())
-                    return true;
+                    return (READ_ONCE(__zq_swallow_en) != 0);
                 if (__zq_sld_end())
-                    return true;        /* VV numeric drag-bar done */
+                    return (READ_ONCE(__zq_swallow_en) != 0);        /* VV numeric drag-bar done */
                 if (__zq_cfg_get(91) || __zq_cfg_get(95)) {
                     __zq_qs_cal_done();
-                    return true;
+                    return (READ_ONCE(__zq_swallow_en) != 0);
                 }
                 if (__zq_moba_gesture) {
                     __zq_moba_gesture = 0;
                     __zq_avtr_clear();
                     if (1)
                         __ni_moba_release(); /*                    */
-                    return true;
+                    return (READ_ONCE(__zq_swallow_en) != 0);
                 }
                 hit = __zq_on_touch_up();
                 return (__zq_swallow_en && hit);

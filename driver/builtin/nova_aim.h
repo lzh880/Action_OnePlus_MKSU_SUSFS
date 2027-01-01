@@ -165,7 +165,20 @@ struct nova_aim_offsets {
     uint64_t HOK_EITM;      /* enemy hero active equipment CD src */
     uint64_t HOK_EPAS;      /* enemy hero passive equipment CD src */
     uint64_t HOK_CDScale;   /* bit0: 1 = seconds, 0 = milliseconds */
-}; /* sizeof = 488 (56 u64 + 10*4 + 14*4 = 488) */
+    /* v15 HOK jungle (APPENDED, 568 -> 636B (+4 tail pad = 640B); 0 =
+     * unavailable => mob paint silent. Exact addresses/offsets MUST be
+     * dumped on device, same rule as every HOK field -- never fabricated). */
+    uint64_t HOK_MonActors;        /* absolute addr of monster ActorArray */
+    uint64_t HOK_MonActorsCount;   /* absolute addr of monster array count */
+    uint64_t HOK_MonKind;          /* per-monster kind/class ptr offset */
+    uint64_t HOK_MonHp;            /* per-monster hp offset */
+    uint64_t HOK_MonHpMax;         /* per-monster hp-max offset */
+    uint64_t HOK_MonRespawn;       /* per-monster respawn-remaining offset */
+    uint64_t HOK_MonLocX;          /* per-monster world X offset (float) */
+    uint64_t HOK_MonLocY;          /* per-monster world Y offset (float) */
+    /* v13 VV hint backends (APPENDED; 0 = unavailable => feature silent) */
+    uint64_t APawn_IsFiring;       /* firing bool offset (enemy fire hint) */
+}; /* sizeof = 648 (69 u64 + 24B head + 17*4 bone block + 4B tail pad) */
 
 /* userspace raycast visibility fallback (kernel cannot call in-process
  * Physics.Raycast without injection -> that would violate the hard rule). */
@@ -207,7 +220,7 @@ struct nova_aim_autobase {
 #define NOVA_AIM_SET_FB      _IOW(NOVA_AIM_MAGIC, 10, struct nova_aim_fb)
 /*           struct nova_throw_snap     nova_target.h (        include) */
 #define NOVA_AIM_AUTO_BASE   _IOWR(NOVA_AIM_MAGIC, 11, struct nova_aim_autobase)
-/*         (nr=12):   __na_get_throw_snap()   ,    APK    */
+/*         (nr=12):   __aux_get_throw_snap()   ,    APK    */
 #define NOVA_AIM_GET_THROW   _IOR(NOVA_AIM_MAGIC, 12, struct nova_throw_snap)
 
 #endif /* NOVA_AIM_H */

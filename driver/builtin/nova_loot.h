@@ -11,10 +11,10 @@
  *   - cfg 42 = AMMO         (          )
  *   - cfg 43 = ATT_MODE       (0=  /    1=    )
  *   - cfg 44 = AMMO_MODE       (0=   1=    )
- *   -       __na_lc_att_mask[2] / __na_lc_ammo_mask[1]   46 bit,
+ *   -       __aux_lc_att_mask[2] / __aux_lc_ammo_mask[1]   46 bit,
  *        nova_loot_catalog.h   Attachment(30)+Mag(9)   Ammo(7)   itemId.
  *
- *      : __na_off.Loot***   ;        0  ,       .
+ *      : __aux_off.Loot***   ;        0  ,       .
  */
 #ifndef NOVA_LOOT_H
 #define NOVA_LOOT_H
@@ -63,7 +63,7 @@ enum nova_loot_cat {
 
 /*          (pure POD,    ;      TU   ) */
 struct nova_loot_item {
-    float bx, by;             /* fb      (  __na_w2s   ,      ) */
+    float bx, by;             /* fb      (  __aux_w2s   ,      ) */
     u32   item_id;            /* VV itemId */
     u32   category;           /* enum nova_loot_cat */
     u32   color;              /* ARGB,    VV itemTextColor /      */
@@ -81,25 +81,25 @@ struct nova_loot_snap {
 };
 
 /* nova_aim.c    (       ) */
-struct nova_loot_snap *__na_get_loot_snap(void);
+struct nova_loot_snap *__aux_get_loot_snap(void);
 
 /*   /       API (nova_loot.c, nova_draw.c   ) */
-int  __na_lc_att_idx(u32 item_id);             /* -> 0..38   -1 */
-int  __na_lc_ammo_idx(u32 item_id);            /* -> 0..6   -1 */
-int  __na_lc_att_selected(u32 item_id);        /* 1 =          */
-int  __na_lc_ammo_selected(u32 item_id);       /* 1 =          */
-void __na_lc_att_toggle(u32 idx);              /* idx 0..38 */
-void __na_lc_ammo_toggle(u32 idx);             /* idx 0..6 */
-void __na_lc_att_set_mode(int per_item);       /* 0=     1=     */
-void __na_lc_ammo_set_mode(int per_item);
-int  __na_lc_att_mode(void);
-int  __na_lc_ammo_mode(void);
-void __na_lc_att_select_all(void);
-void __na_lc_ammo_select_all(void);
-void __na_lc_att_clear_all(void);
-void __na_lc_ammo_clear_all(void);
+int  __aux_lc_att_idx(u32 item_id);             /* -> 0..38   -1 */
+int  __aux_lc_ammo_idx(u32 item_id);            /* -> 0..6   -1 */
+int  __aux_lc_att_selected(u32 item_id);        /* 1 =          */
+int  __aux_lc_ammo_selected(u32 item_id);       /* 1 =          */
+void __aux_lc_att_toggle(u32 idx);              /* idx 0..38 */
+void __aux_lc_ammo_toggle(u32 idx);             /* idx 0..6 */
+void __aux_lc_att_set_mode(int per_item);       /* 0=     1=     */
+void __aux_lc_ammo_set_mode(int per_item);
+int  __aux_lc_att_mode(void);
+int  __aux_lc_ammo_mode(void);
+void __aux_lc_att_select_all(void);
+void __aux_lc_ammo_select_all(void);
+void __aux_lc_att_clear_all(void);
+void __aux_lc_ammo_clear_all(void);
 
 /*            item (nova_draw.c   ) */
-int  __na_lc_should_draw(u32 item_id, u32 category);
+int  __aux_lc_should_draw(u32 item_id, u32 category);
 
 #endif /* NOVA_LOOT_H */

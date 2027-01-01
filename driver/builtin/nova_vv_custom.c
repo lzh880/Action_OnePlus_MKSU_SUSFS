@@ -50,13 +50,13 @@ static void __vv_parse_file(const char *path, struct __vv_custom_row *arr,
     *pn = n;
 }
 
-void __ncfg_vv_custom_load(void)
+void __cfg_vv_custom_load(void)
 {
     __vv_parse_file(__VV_CUSTOM_FILE_LOOT, __vv_custom_loot, &__vv_custom_loot_n, 0);
     __vv_parse_file(__VV_CUSTOM_FILE_LOCK, __vv_custom_lock, &__vv_custom_lock_n, 1);
 }
 
-void __ncfg_vv_custom_toggle(int is_lock, u32 idx)
+void __cfg_vv_custom_toggle(int is_lock, u32 idx)
 {
     u32 max = is_lock ? __vv_custom_lock_n : __vv_custom_loot_n;
     int lk = is_lock ? 1 : 0;
@@ -64,25 +64,25 @@ void __ncfg_vv_custom_toggle(int is_lock, u32 idx)
     __vv_custom_bits[lk][idx >> 5] ^= (1u << (idx & 31));
     if (is_lock) __vv_custom_lock[idx].on ^= 1;
     else         __vv_custom_loot[idx].on ^= 1;
-    __ncfg_mark_dirty();
+    __cfg_mark_dirty();
 }
 
-void __ncfg_vv_custom_set_color(int is_lock, u32 idx, u32 color)
+void __cfg_vv_custom_set_color(int is_lock, u32 idx, u32 color)
 {
     u32 max = is_lock ? __vv_custom_lock_n : __vv_custom_loot_n;
     if (idx >= max || color >= NOVA_PALETTE_N) return;
     __vv_custom_col[is_lock ? 1 : 0][idx] = (u8)color;
-    __ncfg_mark_dirty();
+    __cfg_mark_dirty();
 }
 
-int __ncfg_vv_custom_on(int is_lock, u32 idx)
+int __cfg_vv_custom_on(int is_lock, u32 idx)
 {
     u32 max = is_lock ? __vv_custom_lock_n : __vv_custom_loot_n;
     if (idx >= max) return 0;
     return is_lock ? __vv_custom_lock[idx].on : __vv_custom_loot[idx].on;
 }
 
-u32 __ncfg_vv_custom_color(int is_lock, u32 idx)
+u32 __cfg_vv_custom_color(int is_lock, u32 idx)
 {
     u32 max = is_lock ? __vv_custom_lock_n : __vv_custom_loot_n;
     if (idx >= max) return 0;

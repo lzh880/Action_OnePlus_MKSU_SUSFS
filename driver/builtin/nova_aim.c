@@ -2016,7 +2016,6 @@ static void __aux_arc_compute(u64 actors, u32 n, int self_x, int self_y,
      * to a ballistic preview around the picked target crosshair direction.
      * Exact world XYZ is read from the actor whose W2S matches t->bx/by. */
     {
-        u32 s;
         for (i = 0; i < (int)n; i++) {
             u64 actor = __aux_rd64((unsigned long)(actors + (u64)i * 8));
             u64 root;

@@ -22,7 +22,7 @@ struct nova_loot_entry {
 
 #define NOVA_LOOT_CAT_N  126
 
-static const struct nova_loot_entry __na_loot_cat[NOVA_LOOT_CAT_N] = {
+static const struct nova_loot_entry __aux_loot_cat[NOVA_LOOT_CAT_N] = {
     /*   0 */ { 101001, NOVA_LC_RIFLE, "BP_Rifle_AKM_Wrapper_C_1", "AKM", "AKM", 0xffFCC89D, 0xff000000 },
     /*   1 */ { 101002, NOVA_LC_RIFLE, "BP_Rifle_M16A4_Wrapper_C_1", "M16A4", "M16A4", 0xffD1EEEE, 0xff000000 },
     /*   2 */ { 101003, NOVA_LC_RIFLE, "BP_Rifle_SCAR_Wrapper_C_1", "SCAR-L", "SCARL", 0xffD1EEEE, 0xff000000 },
@@ -153,10 +153,10 @@ static const struct nova_loot_entry __na_loot_cat[NOVA_LOOT_CAT_N] = {
 };
 
 /*         (      +      +    /  /  ).
- *   __na_loot_cat   ,       126    ;            
+ *   __aux_loot_cat   ,       126    ;            
  *      +    .   .rodata,      <=6    (5x7   ). */
 #define NOVA_LOOT_RARE_N  19
-static const struct nova_loot_entry __na_rare_cat[NOVA_LOOT_RARE_N] = {
+static const struct nova_loot_entry __aux_rare_cat[NOVA_LOOT_RARE_N] = {
     /*  0     */ { 901001, NOVA_LC_AIRWEAPON, "BP_Sniper_AWM_Wrapper_C_1",   "AWM",        "AWM",    0xffff40c0, 0xff000000 },
     /*  1     */ { 901002, NOVA_LC_AIRWEAPON, "BP_WEP_Mk14_Pickup_C_1",      "Mk14 EBR",   "MK14",   0xffffa040, 0xff000000 },
     /*  2     */ { 901003, NOVA_LC_AIRWEAPON, "BP_Rifle_Groza_Wrapper_C_1",  "Groza",      "GROZA",  0xffffa040, 0xff000000 },

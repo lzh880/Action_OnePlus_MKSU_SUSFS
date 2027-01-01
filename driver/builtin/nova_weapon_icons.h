@@ -3,7 +3,7 @@
  * nova_weapon_icons.h -         /     (    1-bit     ).
  *
  *        ,       :      16x9   ,    2    MSB-first;
- *   nova_draw.c   __zq_put_pixel      DRM framebuffer.
+ *   nova_draw.c   __gfx_put_pixel      DRM framebuffer.
  *    id   nova_aim.c     FString    /      (     0=  ).
  */
 #ifndef NOVA_WEAPON_ICONS_H
@@ -21,7 +21,7 @@ struct nova_wicon {
 };
 
 /* 16x9   : 0=   1=    */
-static const struct nova_wicon __na_wicons[NOVA_WICON_N] = {
+static const struct nova_wicon __aux_wicons[NOVA_WICON_N] = {
     /* 1:     (   + ) */
     { 1, "AWM", "SNP", {
         {0x00,0x18},{0x00,0x18},{0x3E,0x18},{0x7F,0xFC},{0x00,0x18},

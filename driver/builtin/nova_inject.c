@@ -4,7 +4,7 @@
  *
  *     (2026-12-20):         +    .
  *                 :
- *       : nova_aim.c (        ) -> __na_rate_x/y/z (Q16    )
+ *       : nova_aim.c (        ) -> __aux_rate_x/y/z (Q16    )
  *       :                 +        tap
  *        (nova_aim    )      ,          ;
  *          ptrace /   fd /        .
@@ -18,18 +18,18 @@
  *   -       ,      
  *
  *     (60Hz,      workqueue):
- *   1) __na_gr(&rx,&ry,&rz)   nova_aim   Q16      
+ *   1) __aux_gr(&rx,&ry,&rz)   nova_aim   Q16      
  *   2)     ->        dx/dy(Q16 ->     ,   )
- *   3)   fire   (__na_gf),           tap
+ *   3)   fire   (__aux_gf),           tap
  *        "  ":   ->        move ->   .
  *
  *      :arm64 GKI -mgeneral-regs-only.        /    
  *   (Q16 s32),  struct     (     )        .
  *
  *   :built-in only(  MODULE_ * /module_exit, late_initcall), global static
- * + code name (__ni_*), no pr_* logs.
+ * + code name (__inp_*), no pr_* logs.
  *
- * Angular velocity source: nova_aim.c __na_gr() (kernel extern, not EXPORT_SYMBOL);
+ * Angular velocity source: nova_aim.c __aux_gr() (kernel extern, not EXPORT_SYMBOL);
  * no nova/cheat semantic symbol in /proc/kallsyms.
  *
  * API check (torvalds/linux v6.12):
@@ -40,6 +40,10 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/input.h>
+#include <linux/device.h>
+#include <linux/percpu.h>
+#include <linux/smp.h>
+#include <linux/string.h>
 #include <linux/miscdevice.h>
 #include <linux/fs.h>
 #include <linux/uaccess.h>
@@ -94,24 +98,82 @@
 /*            (    ,    ),     tap    ,
  *                  ioctl      . */
 
-static struct input_dev *__ni_dev;
-static DEFINE_MUTEX(__ni_lk);
-static int __ni_tracking = 1;
+/* 2027-01-01 v16: no virtual input device. Inject straight into the real
+ * touchpanel input_dev through input_event() (same call a real touch driver
+ * makes). /dev/input/eventN count and getDeviceId() stay unchanged. */
+static struct input_dev *__inp_tp;
+static unsigned long __inp_tp_scan_j;
+DEFINE_PER_CPU(int, __inp_inj_guard);
+static DEFINE_MUTEX(__inp_lk);
+static int __inp_tracking = 1;
 /*      2026-12-23 (   Ace6T / PLR110): 1272x2800    */
-static int __ni_screen_w = 1272;
-static int __ni_screen_h = 2800;
+static int __inp_screen_w = 1272;
+static int __inp_screen_h = 2800;
 
-/* nova_aim.c         (Q16 rad/s)      */
-extern void __na_gr(s32 *x, s32 *y, s32 *z);
-extern u32  __na_gf(void);
-extern int  __na_game_id(void);
-static inline int __ni_touch_allowed(void)
+static int __inp_tp_match(struct device *d, void *data)
 {
-    return __na_game_id() == 2;
+    struct input_dev *dev = to_input_dev(d);
+
+    if (dev && dev->name && !strcmp(dev->name, "touchpanel")) {
+        WRITE_ONCE(*(struct input_dev **)data, dev);
+        return 1;
+    }
+    return 0;
 }
 
+static void __inp_find_tp(void)
+{
+    struct input_dev *found = NULL;
+
+    class_for_each_device(input_class, NULL, &found, __inp_tp_match);
+    if (found)
+        WRITE_ONCE(__inp_tp, found);
+}
+
+/* lookup is allowed to sleep: call only from workqueue context */
+static struct input_dev *__inp_get_tp(void)
+{
+    struct input_dev *dev = READ_ONCE(__inp_tp);
+
+    if (dev)
+        return dev;
+    if (!time_after(jiffies, __inp_tp_scan_j + msecs_to_jiffies(2000)))
+        return NULL;
+    __inp_tp_scan_j = jiffies;
+    __inp_find_tp();
+    return READ_ONCE(__inp_tp);
+}
+
+/* screen px (1272x2800) -> raw MT coordinate (abs max 20351x44799 on PLR110) */
+static void __inp_raw_xy(struct input_dev *dev, int x, int y, int *rx, int *ry)
+{
+    int mx = input_abs_get_max(dev, ABS_MT_POSITION_X);
+    int my = input_abs_get_max(dev, ABS_MT_POSITION_Y);
+    int w = __inp_screen_w - 1, h = __inp_screen_h - 1;
+
+    if (mx <= 0) mx = 20351;
+    if (my <= 0) my = 44799;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x > w) x = w;
+    if (y > h) y = h;
+    *rx = (int)(((s64)x * (s64)mx) / (s64)w);
+    *ry = (int)(((s64)y * (s64)my) / (s64)h);
+}
+
+/* nova_aim.c         (Q16 rad/s)      */
+extern void __aux_gr(s32 *x, s32 *y, s32 *z);
+extern u32  __aux_gf(void);
+extern int  __aux_game_id(void);
+/* 2026-12-31: 触摸注入只允许王者(HOK=2)。三角洲/无畏契约/和平无触摸注入。 */
+static inline bool __inp_touch_allowed(void)
+{
+    return __aux_game_id() == 2;
+}
+
+
 /*    (   ) */
-static inline int __ni_rand(int lo, int hi)
+static inline int __inp_rand(int lo, int hi)
 {
     return lo + (int)(get_random_u32() % (unsigned)(hi - lo + 1));
 }
@@ -119,47 +181,63 @@ static inline int __ni_rand(int lo, int hi)
 /* ----    B     (       )----
  *          +     ,     (major/minor) +   (orientation)
  * +          .       ,    InputReader        . */
-static void __ni_emit(int x, int y, int p, int m, int mnr, int ori, int track, int down)
+static void __inp_emit(int x, int y, int p, int m, int mnr, int ori, int track, int down)
 {
-    if (!__ni_touch_allowed()) return;
-    input_report_abs(__ni_dev, ABS_MT_SLOT, 0);
+    struct input_dev *dev = READ_ONCE(__inp_tp);
+    int rx, ry;
+
+    if (!dev || !__inp_touch_allowed()) return;
+    __inp_raw_xy(dev, x, y, &rx, &ry);
+    get_cpu();
+    this_cpu_inc(__inp_inj_guard);
+    input_event(dev, EV_ABS, ABS_MT_SLOT, 0);
     if (track)
-        input_report_abs(__ni_dev, ABS_MT_TRACKING_ID, __ni_tracking++);
-    input_report_abs(__ni_dev, ABS_MT_POSITION_X, x);
-    input_report_abs(__ni_dev, ABS_MT_POSITION_Y, y);
-    input_report_abs(__ni_dev, ABS_MT_TOUCH_MAJOR, m);
-    input_report_abs(__ni_dev, ABS_MT_TOUCH_MINOR, mnr);
-    input_report_abs(__ni_dev, ABS_MT_ORIENTATION, ori);
-    input_report_abs(__ni_dev, ABS_MT_PRESSURE, p);
-    input_report_abs(__ni_dev, ABS_X, x);
-    input_report_abs(__ni_dev, ABS_Y, y);
-    if (down) input_report_key(__ni_dev, BTN_TOUCH, 1);
-    input_sync(__ni_dev);
+        input_event(dev, EV_ABS, ABS_MT_TRACKING_ID, __inp_tracking++);
+    input_event(dev, EV_ABS, ABS_MT_POSITION_X, rx);
+    input_event(dev, EV_ABS, ABS_MT_POSITION_Y, ry);
+    input_event(dev, EV_ABS, ABS_MT_TOUCH_MAJOR, m);
+    input_event(dev, EV_ABS, ABS_MT_TOUCH_MINOR, mnr);
+    input_event(dev, EV_ABS, ABS_MT_ORIENTATION, ori);
+    input_event(dev, EV_ABS, ABS_MT_PRESSURE, p);
+    input_event(dev, EV_ABS, ABS_X, x);
+    input_event(dev, EV_ABS, ABS_Y, y);
+    if (down) input_event(dev, EV_KEY, BTN_TOUCH, 1);
+    input_event(dev, EV_SYN, SYN_REPORT, 0);
+    this_cpu_dec(__inp_inj_guard);
+    put_cpu();
 }
 
-static void __ni_down(int x, int y, int p, int m, int mnr, int ori)
+static void __inp_down(int x, int y, int p, int m, int mnr, int ori)
 {
-    __ni_emit(x, y, p, m, mnr, ori, 1, 1);
+    __inp_emit(x, y, p, m, mnr, ori, 1, 1);
 }
 
-static void __ni_move(int x, int y, int p, int m, int mnr, int ori)
+static void __inp_move(int x, int y, int p, int m, int mnr, int ori)
 {
-    __ni_emit(x, y, p, m, mnr, ori, 0, 0);
+    __inp_emit(x, y, p, m, mnr, ori, 0, 0);
 }
 
-static void __ni_up(int x, int y)
+static void __inp_up(int x, int y)
 {
-    if (!__ni_touch_allowed()) return;
-    input_report_abs(__ni_dev, ABS_MT_SLOT, 0);
-    input_report_abs(__ni_dev, ABS_MT_POSITION_X, x);
-    input_report_abs(__ni_dev, ABS_MT_POSITION_Y, y);
-    input_report_abs(__ni_dev, ABS_MT_TRACKING_ID, -1);
-    input_report_key(__ni_dev, BTN_TOUCH, 0);
-    input_sync(__ni_dev);
+    struct input_dev *dev = READ_ONCE(__inp_tp);
+    int rx, ry;
+
+    if (!dev || !__inp_touch_allowed()) return;
+    __inp_raw_xy(dev, x, y, &rx, &ry);
+    get_cpu();
+    this_cpu_inc(__inp_inj_guard);
+    input_event(dev, EV_ABS, ABS_MT_SLOT, 0);
+    input_event(dev, EV_ABS, ABS_MT_POSITION_X, rx);
+    input_event(dev, EV_ABS, ABS_MT_POSITION_Y, ry);
+    input_event(dev, EV_ABS, ABS_MT_TRACKING_ID, -1);
+    input_event(dev, EV_KEY, BTN_TOUCH, 0);
+    input_event(dev, EV_SYN, SYN_REPORT, 0);
+    this_cpu_dec(__inp_inj_guard);
+    put_cpu();
 }
 
 /* Q16     : ease(t)=t*t*(3-2t), t [0,65536] */
-static int __ni_ease(u32 t_q16)
+static int __inp_ease(u32 t_q16)
 {
     s64 t = t_q16;
     s64 e = (t * t) / 65536;              /* t^2 in Q16 */
@@ -169,50 +247,50 @@ static int __ni_ease(u32 t_q16)
 
 /*       :     +      +    +          +      .
  *     ,    workqueue      (    usleep_range).
- *      : FPS      __ni_tick          + dx/dy;
- * MOBA         __ni_moba_press/release      input_report_abs. */
-static void __ni_human_drag_to(int sx, int sy, int ex, int ey)
+ *      : FPS      __inp_tick          + dx/dy;
+ * MOBA         __inp_moba_press/release      input_report_abs. */
+static void __inp_human_drag_to(int sx, int sy, int ex, int ey)
 {
-    if (!__ni_touch_allowed()) return;
+    if (!__inp_touch_allowed()) return;
     int steps = __NI_HUMAN_STEPS;
     int dx = ex - sx, dy = ey - sy;
     int step, ori;
     int major, minor;
 
     /*     :    +   (    ,          ) */
-    major = __ni_rand(7, 13);
+    major = __inp_rand(7, 13);
     minor = major * 3 / 5;                /* minor   0.6*major */
-    ori   = __ni_rand(-90, 90);           /* orientation */
+    ori   = __inp_rand(-90, 90);           /* orientation */
 
-    __ni_down(sx, sy, __ni_rand(30, 45), major, minor, ori);
+    __inp_down(sx, sy, __inp_rand(30, 45), major, minor, ori);
 
     for (step = 1; step <= steps; step++) {
         u32 t = (u32)(step * 65536 / steps);  /* t in Q16 */
-        int eq = __ni_ease(t);                 /* 0..65536 ease    */
+        int eq = __inp_ease(t);                 /* 0..65536 ease    */
         int cxp = sx + (int)(((s64)dx * eq) / 65536);
         int cyp = sy + (int)(((s64)dy * eq) / 65536);
         int pbell;                             /*     :        */
         int p;
 
-        cxp += __ni_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
-        cyp += __ni_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
+        cxp += __inp_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
+        cyp += __inp_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
 
         /* 4*t*(1-t) Q16      0..65536 */
         pbell = (int)(((s64)4 * t * (65536 - t)) / 65536 / 65536);
-        p = 40 + (int)(((s64)35 * pbell) / 65536) + __ni_rand(-3, 3);
+        p = 40 + (int)(((s64)35 * pbell) / 65536) + __inp_rand(-3, 3);
         if (p < 20) p = 20;
         if (p > 255) p = 255;
 
-        __ni_move(cxp, cyp, p, major, minor, ori);
-        usleep_range(__NI_HUMAN_STEP_US, __NI_HUMAN_STEP_US + __ni_rand(150, 700));
+        __inp_move(cxp, cyp, p, major, minor, ori);
+        usleep_range(__NI_HUMAN_STEP_US, __NI_HUMAN_STEP_US + __inp_rand(150, 700));
     }
 
-    __ni_up(ex, ey);
+    __inp_up(ex, ey);
 }
 
 /* Q16     ->     :    Q16 (  /  ),     */
 #define __NI_SENS_Q   65536   /* 1.0: 1 rad -> 1 px(  ,     ) */
-static int __ni_rate_to_px(s32 rate_q)
+static int __inp_rate_to_px(s32 rate_q)
 {
     /* rate(Q16 rad/s) * sens(Q16 px/rad) / 60(Hz) / 65536(Q16) -> px */
     s64 v = (s64)rate_q * (s64)__NI_SENS_Q;
@@ -225,250 +303,218 @@ static int __ni_rate_to_px(s32 rate_q)
 /* 60Hz    tick:      (    ).
  *            ,      ,      tap           
  *   hook   ,              . */
-static void __ni_tick(void)
+static void __inp_tick(void)
 {
     s32 rx = 0, ry = 0, rz = 0;
     int dx, dy, sx, sy;
 
-    if (!__ni_dev)
+    if (!__inp_get_tp())
         return;
-    __na_gr(&rx, &ry, &rz);
-    dx = __ni_rate_to_px(rx);
-    dy = __ni_rate_to_px(ry);
+    __aux_gr(&rx, &ry, &rz);
+    dx = __inp_rate_to_px(rx);
+    dy = __inp_rate_to_px(ry);
 
     if (!dx && !dy)
         return;
 
-    sx = __ni_screen_w / 2 + __ni_rand(-__NI_HUMAN_ORIGIN, __NI_HUMAN_ORIGIN);
-    sy = __ni_screen_h / 2 + __ni_rand(-__NI_HUMAN_ORIGIN, __NI_HUMAN_ORIGIN);
-    mutex_lock(&__ni_lk);
-    __ni_human_drag_to(sx, sy, sx + dx, sy + dy);
-    mutex_unlock(&__ni_lk);
+    sx = __inp_screen_w / 2 + __inp_rand(-__NI_HUMAN_ORIGIN, __NI_HUMAN_ORIGIN);
+    sy = __inp_screen_h / 2 + __inp_rand(-__NI_HUMAN_ORIGIN, __NI_HUMAN_ORIGIN);
+    mutex_lock(&__inp_lk);
+    __inp_human_drag_to(sx, sy, sx + dx, sy + dy);
+    mutex_unlock(&__inp_lk);
 }
 
 /* ---- MOBA             (    ,    2026-12-22   ) ----
  *    (   2026-12-22   ,        ):
  *          filter     input_report    +              
  *              (    workqueue,      );
- *          60Hz hrtimer tick     __na_moba_track()     ,   
- *              __ni_move      (    /      );
- *          filter     __ni_up,             .
+ *          60Hz hrtimer tick     __aux_moba_track()     ,   
+ *              __inp_move      (    /      );
+ *          filter     __inp_up,             .
  *
  * input_report_abs   atomic/filter      ,     sleep;      
  *     filter   ,                .        / hook/
  *        . */
-extern int __na_moba_track(int *x, int *y);
-extern int __na_moba_select_slot(int slot);
-extern void __na_moba_unlock(void);
+extern int __aux_moba_track(int *x, int *y);
+extern int __aux_moba_select_slot(int slot);
+extern void __aux_moba_unlock(void);
 
 /*    MOBA      165Hz (6060us),           ;
  * FPS 60Hz     / nova_aim.c          . */
 #define __NI_MOBA_HZ        165
 #define __NI_MOBA_PERIOD_US (1000000 / __NI_MOBA_HZ)
-static struct work_struct __ni_moba_work;
-static struct hrtimer __ni_moba_timer;
+static struct work_struct __inp_moba_work;
+static struct hrtimer __inp_moba_timer;
 
-static DEFINE_SPINLOCK(__ni_moba_lk);
-static int __ni_moba_tx, __ni_moba_ty;      /*          */
-static int __ni_moba_major, __ni_moba_minor, __ni_moba_ori;
-static int __ni_moba_down;                  /* 1 =           */
+static DEFINE_SPINLOCK(__inp_moba_lk);
+static int __inp_moba_tx, __inp_moba_ty;      /*          */
+static int __inp_moba_major, __inp_moba_minor, __inp_moba_ori;
+static int __inp_moba_down;                  /* 1 =           */
 
 /*   :      (sx,sy)              (ex,ey) */
-void __ni_moba_press(int sx, int sy, int ex, int ey)
+void __inp_moba_press(int sx, int sy, int ex, int ey)
 {
     unsigned long fl;
-    spin_lock_irqsave(&__ni_moba_lk, fl);
-    if (__ni_moba_down) { spin_unlock_irqrestore(&__ni_moba_lk, fl); return; }
-    __ni_moba_major = __ni_rand(7, 13);
-    __ni_moba_minor = __ni_moba_major * 3 / 5;
-    __ni_moba_ori   = __ni_rand(-90, 90);
-    __ni_moba_tx = sx; __ni_moba_ty = sy;
-    __ni_moba_down = 1;
+    spin_lock_irqsave(&__inp_moba_lk, fl);
+    if (__inp_moba_down) { spin_unlock_irqrestore(&__inp_moba_lk, fl); return; }
+    __inp_moba_major = __inp_rand(7, 13);
+    __inp_moba_minor = __inp_moba_major * 3 / 5;
+    __inp_moba_ori   = __inp_rand(-90, 90);
+    __inp_moba_tx = sx; __inp_moba_ty = sy;
+    __inp_moba_down = 1;
     /*      165Hz      (hrtimer_start   atomic/filter      ) */
-    if (__ni_moba_timer.function)
-        hrtimer_start(&__ni_moba_timer, ns_to_ktime((u64)__NI_MOBA_PERIOD_US * NSEC_PER_USEC),
+    if (__inp_moba_timer.function)
+        hrtimer_start(&__inp_moba_timer, ns_to_ktime((u64)__NI_MOBA_PERIOD_US * NSEC_PER_USEC),
                       HRTIMER_MODE_REL);
-    __ni_down(sx, sy, __ni_rand(30, 45),
-              __ni_moba_major, __ni_moba_minor, __ni_moba_ori);
+    __inp_down(sx, sy, __inp_rand(30, 45),
+              __inp_moba_major, __inp_moba_minor, __inp_moba_ori);
     /*           (   ,   sleep) */
-    __ni_move(ex, ey, __ni_rand(45, 65),
-              __ni_moba_major, __ni_moba_minor, __ni_moba_ori);
-    __ni_moba_tx = ex; __ni_moba_ty = ey;
-    spin_unlock_irqrestore(&__ni_moba_lk, fl);
+    __inp_move(ex, ey, __inp_rand(45, 65),
+              __inp_moba_major, __inp_moba_minor, __inp_moba_ori);
+    __inp_moba_tx = ex; __inp_moba_ty = ey;
+    spin_unlock_irqrestore(&__inp_moba_lk, fl);
 }
 /*   :       ,              */
-void __ni_moba_release(void)
+void __inp_moba_release(void)
 {
     unsigned long fl;
     int was_down;
-    spin_lock_irqsave(&__ni_moba_lk, fl);
-    was_down = __ni_moba_down;
+    spin_lock_irqsave(&__inp_moba_lk, fl);
+    was_down = __inp_moba_down;
     if (was_down) {
-        __ni_up(__ni_moba_tx, __ni_moba_ty);
-        __ni_moba_down = 0;
+        __inp_up(__inp_moba_tx, __inp_moba_ty);
+        __inp_moba_down = 0;
     }
-    spin_unlock_irqrestore(&__ni_moba_lk, fl);
+    spin_unlock_irqrestore(&__inp_moba_lk, fl);
     /* hrtimer_cancel                  spinlock     */
     if (was_down)
-        hrtimer_cancel(&__ni_moba_timer);   /*      165Hz   ,     */
-    __na_moba_unlock();
+        hrtimer_cancel(&__inp_moba_timer);   /*      165Hz   ,     */
+    __aux_moba_unlock();
 }
 /*      :                               
- *               (   ,     __ni_moba_release   ). */
-void __ni_moba_select(int slot, int vx, int vy)
+ *               (   ,     __inp_moba_release   ). */
+void __inp_moba_select(int slot, int vx, int vy)
 {
     unsigned long fl;
     int tx, ty;
 
-    if (!__na_moba_select_slot(slot))
+    if (!__aux_moba_select_slot(slot))
         return;
-    if (!__na_moba_track(&tx, &ty)) {
+    if (!__aux_moba_track(&tx, &ty)) {
         tx = vx; ty = vy;
     }
-    spin_lock_irqsave(&__ni_moba_lk, fl);
-    if (__ni_moba_down) {
-        __ni_move(tx, ty, __ni_rand(42, 68),
-                  __ni_moba_major, __ni_moba_minor, __ni_moba_ori);
-        __ni_moba_tx = tx; __ni_moba_ty = ty;
+    spin_lock_irqsave(&__inp_moba_lk, fl);
+    if (__inp_moba_down) {
+        __inp_move(tx, ty, __inp_rand(42, 68),
+                  __inp_moba_major, __inp_moba_minor, __inp_moba_ori);
+        __inp_moba_tx = tx; __inp_moba_ty = ty;
     }
-    spin_unlock_irqrestore(&__ni_moba_lk, fl);
+    spin_unlock_irqrestore(&__inp_moba_lk, fl);
 }
 /* 60Hz     :         /              */
-static void __ni_moba_tick(void)
+static void __inp_moba_tick(void)
 {
     int tx, ty;
     unsigned long fl;
 
-    if (!READ_ONCE(__ni_moba_down))
+    if (!READ_ONCE(__inp_moba_down))
         return;
-    if (!__na_moba_track(&tx, &ty))
+    if (!__aux_moba_track(&tx, &ty))
         return;
-    spin_lock_irqsave(&__ni_moba_lk, fl);
-    if (__ni_moba_down && (__ni_moba_tx != tx || __ni_moba_ty != ty)) {
+    spin_lock_irqsave(&__inp_moba_lk, fl);
+    if (__inp_moba_down && (__inp_moba_tx != tx || __inp_moba_ty != ty)) {
         /*       ,    1px      +      */
-        int nx = __ni_moba_tx + (tx - __ni_moba_tx) / 2
-                 + __ni_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
-        int ny = __ni_moba_ty + (ty - __ni_moba_ty) / 2
-                 + __ni_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
-        __ni_move(nx, ny, __ni_rand(42, 68),
-                  __ni_moba_major, __ni_moba_minor, __ni_moba_ori);
-        __ni_moba_tx = nx; __ni_moba_ty = ny;
+        int nx = __inp_moba_tx + (tx - __inp_moba_tx) / 2
+                 + __inp_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
+        int ny = __inp_moba_ty + (ty - __inp_moba_ty) / 2
+                 + __inp_rand(-__NI_HUMAN_JITTER, __NI_HUMAN_JITTER);
+        __inp_move(nx, ny, __inp_rand(42, 68),
+                  __inp_moba_major, __inp_moba_minor, __inp_moba_ori);
+        __inp_moba_tx = nx; __inp_moba_ty = ny;
     }
-    spin_unlock_irqrestore(&__ni_moba_lk, fl);
+    spin_unlock_irqrestore(&__inp_moba_lk, fl);
 }
 
 /* MOBA 165Hz      (workqueue      , input_report   ) */
-static void __ni_moba_work_fn(struct work_struct *w)
+static void __inp_moba_work_fn(struct work_struct *w)
 {
     (void)w;
-    __ni_moba_tick();   /* MOBA     165Hz          */
+    __inp_moba_tick();   /* MOBA     165Hz          */
 }
-static enum hrtimer_restart __ni_moba_timer_fn(struct hrtimer *t)
+static enum hrtimer_restart __inp_moba_timer_fn(struct hrtimer *t)
 {
-    schedule_work(&__ni_moba_work);
+    schedule_work(&__inp_moba_work);
     hrtimer_forward_now(t, ns_to_ktime((u64)__NI_MOBA_PERIOD_US * NSEC_PER_USEC));
     return HRTIMER_RESTART;
 }
 
 /* ----         :           ----
- *   nova_draw.c            (   __na_is_shotgun()     ),
+ *   nova_draw.c            (   __aux_is_shotgun()     ),
  *             fb    (x,y)       hold_ms (20..200).
  * filter       sleep,         schedule_work;        
- *    -> msleep(hold) ->   ,      __ni_dev   __ni_lk,        . */
-static struct work_struct __ni_qs_work;
-static int __ni_qs_x, __ni_qs_y, __ni_qs_hold;
+ *    -> msleep(hold) ->   ,      __inp_dev   __inp_lk,        . */
+static struct work_struct __inp_qs_work;
+static int __inp_qs_x, __inp_qs_y, __inp_qs_hold;
 
-void __ni_qscope_tap(int x, int y, int hold_ms)
+void __inp_qscope_tap(int x, int y, int hold_ms)
 {
-    if (x < 0 || y < 0 || !__ni_dev)
+    if (x < 0 || y < 0)
         return;
     if (hold_ms < 20) hold_ms = 20;
     if (hold_ms > 200) hold_ms = 200;
-    WRITE_ONCE(__ni_qs_x, x);
-    WRITE_ONCE(__ni_qs_y, y);
-    WRITE_ONCE(__ni_qs_hold, hold_ms);
-    schedule_work(&__ni_qs_work);
+    WRITE_ONCE(__inp_qs_x, x);
+    WRITE_ONCE(__inp_qs_y, y);
+    WRITE_ONCE(__inp_qs_hold, hold_ms);
+    schedule_work(&__inp_qs_work);
 }
 
-static void __ni_qs_work_fn(struct work_struct *w)
+static void __inp_qs_work_fn(struct work_struct *w)
 {
-    int x = READ_ONCE(__ni_qs_x), y = READ_ONCE(__ni_qs_y);
-    int hold = READ_ONCE(__ni_qs_hold);
+    int x = READ_ONCE(__inp_qs_x), y = READ_ONCE(__inp_qs_y);
+    int hold = READ_ONCE(__inp_qs_hold);
     int major, minor, ori;
 
     (void)w;
-    if (!__ni_dev || x < 0 || y < 0)
+    if (!__inp_get_tp() || x < 0 || y < 0)
         return;
-    major = __ni_rand(7, 13);
+    major = __inp_rand(7, 13);
     minor = major * 3 / 5;
-    ori   = __ni_rand(-90, 90);
-    mutex_lock(&__ni_lk);
-    __ni_down(x, y, __ni_rand(30, 45), major, minor, ori);
+    ori   = __inp_rand(-90, 90);
+    mutex_lock(&__inp_lk);
+    __inp_down(x, y, __inp_rand(30, 45), major, minor, ori);
     msleep(hold);
-    __ni_up(x, y);
-    mutex_unlock(&__ni_lk);
+    __inp_up(x, y);
+    mutex_unlock(&__inp_lk);
 }
 
 /* FPS     60Hz -> workqueue(     ,input_report      ) */
-static struct work_struct __ni_work;
-static struct hrtimer __ni_timer;
+static struct work_struct __inp_work;
+static struct hrtimer __inp_timer;
 
-static void __ni_work_fn(struct work_struct *w)
+static void __inp_work_fn(struct work_struct *w)
 {
     (void)w;
-    __ni_tick();        /* FPS     (60Hz) */
+    __inp_tick();        /* FPS     (60Hz) */
 }
 
-static enum hrtimer_restart __ni_timer_fn(struct hrtimer *t)
+static enum hrtimer_restart __inp_timer_fn(struct hrtimer *t)
 {
     (void)t;
-    schedule_work(&__ni_work);
+    schedule_work(&__inp_work);
     hrtimer_forward_now(t, ms_to_ktime(1000 / 60));
     return HRTIMER_RESTART;
 }
 
-static int __init __ni_init(void)
+static int __init __inp_init(void)
 {
-    int ret;
-
-    __ni_dev = input_allocate_device();
-    if (!__ni_dev)
-        return -ENOMEM;
-    __ni_dev->name = __NI_TOUCH_NAME;
-    __ni_dev->phys = __NI_PHYS;
-    __ni_dev->id.bustype = BUS_I2C;
-    __ni_dev->id.vendor  = __NI_VENDOR;
-    __ni_dev->id.product = __NI_PRODUCT;
-    __ni_dev->id.version = __NI_VERSION;
-
-    set_bit(EV_ABS, __ni_dev->evbit);
-    set_bit(EV_KEY, __ni_dev->evbit);
-    set_bit(EV_SYN, __ni_dev->evbit);
-    set_bit(BTN_TOUCH, __ni_dev->keybit);
-    set_bit(INPUT_PROP_DIRECT, __ni_dev->propbit);
-
-    input_set_abs_params(__ni_dev, ABS_MT_SLOT, 0, 1, 0, 0);
-    input_set_abs_params(__ni_dev, ABS_MT_TRACKING_ID, 0, 65535, 0, 0);
-    input_set_abs_params(__ni_dev, ABS_MT_POSITION_X, 0, __ni_screen_w, 0, 0);
-    input_set_abs_params(__ni_dev, ABS_MT_POSITION_Y, 0, __ni_screen_h, 0, 0);
-    input_set_abs_params(__ni_dev, ABS_MT_PRESSURE, 0, 255, 0, 0);
-    input_set_abs_params(__ni_dev, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);
-    input_set_abs_params(__ni_dev, ABS_MT_TOUCH_MINOR, 0, 255, 0, 0);
-    input_set_abs_params(__ni_dev, ABS_MT_ORIENTATION, -90, 90, 0, 0);
-    input_set_abs_params(__ni_dev, ABS_X, 0, __ni_screen_w, 0, 0);
-    input_set_abs_params(__ni_dev, ABS_Y, 0, __ni_screen_h, 0, 0);
-    input_mt_init_slots(__ni_dev, 1, INPUT_MT_DIRECT);
-
-    ret = input_register_device(__ni_dev);
-    if (ret) { input_free_device(__ni_dev); __ni_dev = NULL; return ret; }
-    INIT_WORK(&__ni_qs_work, __ni_qs_work_fn);
-    INIT_WORK(&__ni_work, __ni_work_fn);
-    hrtimer_init(&__ni_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-    __ni_timer.function = __ni_timer_fn;
-    hrtimer_start(&__ni_timer, ms_to_ktime(1000 / 60), HRTIMER_MODE_REL);
-    INIT_WORK(&__ni_moba_work, __ni_moba_work_fn);
-    hrtimer_init(&__ni_moba_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-    __ni_moba_timer.function = __ni_moba_timer_fn;   /*     ,      */
+    INIT_WORK(&__inp_qs_work, __inp_qs_work_fn);
+    INIT_WORK(&__inp_work, __inp_work_fn);
+    hrtimer_init(&__inp_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+    __inp_timer.function = __inp_timer_fn;
+    hrtimer_start(&__inp_timer, ms_to_ktime(1000 / 60), HRTIMER_MODE_REL);
+    INIT_WORK(&__inp_moba_work, __inp_moba_work_fn);
+    hrtimer_init(&__inp_moba_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+    __inp_moba_timer.function = __inp_moba_timer_fn;   /*     ,      */
     return 0;
 }
-late_initcall(__ni_init);
+late_initcall(__inp_init);

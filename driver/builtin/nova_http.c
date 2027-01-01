@@ -7,13 +7,13 @@
  *             /data      .  :
  *   -       /   APK /   broker /        /     
  *
- *     : nova_aim.__na_get_world_snap()     self +       ,
+ *     : nova_aim.__aux_get_world_snap()     self +       ,
  *           /data   JSON,      .
  *
  *    :    IPv6    socket(/proc/net/tcp6   ) +      8080,
- *              ,    ,     static + __nh_*   .
+ *              ,    ,     static + __htp_*   .
  *
- * kallsyms    : __nh_* (net http),   nova/cheat   .
+ * kallsyms    : __htp_* (net http),   nova/cheat   .
  */
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -43,17 +43,17 @@
 #define __NH_BACKLOG 8
 
 /*        (nova_target.h   ), weak: aim        */
-extern struct nova_world_snap *__na_get_world_snap(void)
+extern struct nova_world_snap *__aux_get_world_snap(void)
     __attribute__((weak));
 #define __NH_COLOR_COVER 0xFF00FF00u
 
-static struct socket      *__nh_srv = NULL;
-static struct task_struct *__nh_thr = NULL;
-static struct in6_addr     __nh_addr;      /*       IPv6 */
-static atomic_t            __nh_on = ATOMIC_INIT(0);
+static struct socket      *__htp_srv = NULL;
+static struct task_struct *__htp_thr = NULL;
+static struct in6_addr     __htp_addr;      /*       IPv6 */
+static atomic_t            __htp_on = ATOMIC_INIT(0);
 
 /* ----------------     IPv6 (  loopback /   link-local) ---------------- */
-static int __nh_find_ipv6(struct in6_addr *out)
+static int __htp_find_ipv6(struct in6_addr *out)
 {
     struct net_device *dev;
     struct inet6_dev *idev;
@@ -86,12 +86,12 @@ static int __nh_find_ipv6(struct in6_addr *out)
 }
 
 /* ---------------- /data:      JSON ---------------- */
-static int __nh_json(char *buf, int cap)
+static int __htp_json(char *buf, int cap)
 {
     struct nova_world_snap *ws;
     int p = 0, i, n;
 
-    ws = __na_get_world_snap ? __na_get_world_snap() : NULL;
+    ws = __aux_get_world_snap ? __aux_get_world_snap() : NULL;
     n = ws ? (int)READ_ONCE(ws->n) : 0;
     if (n > 8) n = 8;
     p += snprintf(buf + p, cap - p, "{\"n\":%d,\"s\":[%d,%d],\"e\":[",
@@ -130,7 +130,7 @@ static const char __NH_HTML[] =
 "</script></body></html>";
 
 /* ----------------   HTTP    ---------------- */
-static void __nh_respond(struct socket *cl, const char *ctype, char *body, int blen)
+static void __htp_respond(struct socket *cl, const char *ctype, char *body, int blen)
 {
     char hdr[256];
     int hlen;
@@ -151,7 +151,7 @@ static void __nh_respond(struct socket *cl, const char *ctype, char *body, int b
 }
 
 /* ----------------        ---------------- */
-static void __nh_serve(struct socket *cl)
+static void __htp_serve(struct socket *cl)
 {
     char *req, *body;
     int total = 0, got;
@@ -186,10 +186,10 @@ static void __nh_serve(struct socket *cl)
     if (!body) { kfree(req); return; }
 
     if (strncmp(req, "GET /data", 9) == 0) {
-        int n = __nh_json(body, 4096);
-        __nh_respond(cl, "application/json", body, n);
+        int n = __htp_json(body, 4096);
+        __htp_respond(cl, "application/json", body, n);
     } else {
-        __nh_respond(cl, "text/html; charset=utf-8",
+        __htp_respond(cl, "text/html; charset=utf-8",
                      (char *)__NH_HTML, strlen(__NH_HTML));
     }
     kfree(body);
@@ -201,22 +201,22 @@ static void __nh_serve(struct socket *cl)
  *    kthread        kthread_stop.
  * 6.12    proto_ops->accept     (sk, newsock, struct proto_accept_arg *),
  *     kernel_accept     arg    (     .flags/.kern=true     newsock). */
-static int __nh_accept_one(struct socket **out)
+static int __htp_accept_one(struct socket **out)
 {
     int ret;
     *out = NULL;
-    if (!__nh_srv) return -EINVAL;
-    ret = kernel_accept(__nh_srv, out, SOCK_NONBLOCK);
+    if (!__htp_srv) return -EINVAL;
+    ret = kernel_accept(__htp_srv, out, SOCK_NONBLOCK);
     return ret;
 }
 
-static int __nh_thread(void *arg)
+static int __htp_thread(void *arg)
 {
     while (!kthread_should_stop()) {
         struct socket *cl = NULL;
-        int ret = __nh_accept_one(&cl);
+        int ret = __htp_accept_one(&cl);
         if (ret == 0 && cl) {
-            __nh_serve(cl);
+            __htp_serve(cl);
             sock_release(cl);
         } else {
             schedule_timeout_interruptible(msecs_to_jiffies(50));
@@ -226,80 +226,80 @@ static int __nh_thread(void *arg)
 }
 
 /* ----------------      ---------------- */
-static int __nh_start(void)
+static int __htp_start(void)
 {
     struct sockaddr_in6 addr;
     int ret;
 
-    if (__nh_srv) return 0;
-    ret = __nh_find_ipv6(&__nh_addr);
+    if (__htp_srv) return 0;
+    ret = __htp_find_ipv6(&__htp_addr);
     if (ret) return ret;                 /*       IPv6,      */
 
-    ret = sock_create_kern(&init_net, AF_INET6, SOCK_STREAM, IPPROTO_TCP, &__nh_srv);
+    ret = sock_create_kern(&init_net, AF_INET6, SOCK_STREAM, IPPROTO_TCP, &__htp_srv);
     if (ret) return ret;
     memset(&addr, 0, sizeof(addr));
     addr.sin6_family = AF_INET6;
     addr.sin6_port   = htons(__NH_PORT);
     addr.sin6_addr   = in6addr_any;
-    ret = __nh_srv->ops->bind(__nh_srv, (struct sockaddr *)&addr, sizeof(addr));
+    ret = __htp_srv->ops->bind(__htp_srv, (struct sockaddr *)&addr, sizeof(addr));
     if (ret) goto err;
-    ret = __nh_srv->ops->listen(__nh_srv, __NH_BACKLOG);
+    ret = __htp_srv->ops->listen(__htp_srv, __NH_BACKLOG);
     if (ret) goto err;
-    __nh_thr = kthread_run(__nh_thread, NULL, "kworker/u16:9");
-    if (IS_ERR(__nh_thr)) {
-        ret = PTR_ERR(__nh_thr);
-        __nh_thr = NULL;
+    __htp_thr = kthread_run(__htp_thread, NULL, "kworker/u16:9");
+    if (IS_ERR(__htp_thr)) {
+        ret = PTR_ERR(__htp_thr);
+        __htp_thr = NULL;
         goto err;
     }
-    atomic_set(&__nh_on, 1);
+    atomic_set(&__htp_on, 1);
     return 0;
 err:
-    if (__nh_srv) { sock_release(__nh_srv); __nh_srv = NULL; }
+    if (__htp_srv) { sock_release(__htp_srv); __htp_srv = NULL; }
     return ret;
 }
 
-static void __nh_stop(void)
+static void __htp_stop(void)
 {
-    if (__nh_srv && __nh_srv->ops->shutdown)
-        __nh_srv->ops->shutdown(__nh_srv, SHUT_RDWR);
-    if (__nh_thr) { kthread_stop(__nh_thr); __nh_thr = NULL; }
-    if (__nh_srv) { sock_release(__nh_srv); __nh_srv = NULL; }
-    atomic_set(&__nh_on, 0);
+    if (__htp_srv && __htp_srv->ops->shutdown)
+        __htp_srv->ops->shutdown(__htp_srv, SHUT_RDWR);
+    if (__htp_thr) { kthread_stop(__htp_thr); __htp_thr = NULL; }
+    if (__htp_srv) { sock_release(__htp_srv); __htp_srv = NULL; }
+    atomic_set(&__htp_on, 0);
 }
 
 /* ----------------      (draw / ioctl  ) ---------------- */
 
 /*       : "http://[2409:...]:8080/",        */
-int __nh_get_url(char *buf, int cap)
+int __htp_get_url(char *buf, int cap)
 {
-    if (ipv6_addr_any(&__nh_addr))
-        __nh_find_ipv6(&__nh_addr);      /*    :       IPv6     */
-    if (ipv6_addr_any(&__nh_addr))
+    if (ipv6_addr_any(&__htp_addr))
+        __htp_find_ipv6(&__htp_addr);      /*    :       IPv6     */
+    if (ipv6_addr_any(&__htp_addr))
         return snprintf(buf, cap, "NO IPv6");
-    return snprintf(buf, cap, "http://[%pI6c]:%d/", &__nh_addr, __NH_PORT);
+    return snprintf(buf, cap, "http://[%pI6c]:%d/", &__htp_addr, __NH_PORT);
 }
 /* built-in   TU   extern weak     ;   EXPORT,       kallsyms */
 
 /* RAD   :   ->   IPv6 HTTP   ;   ->   */
-int __nh_set_enabled(int enable)
+int __htp_set_enabled(int enable)
 {
     if (enable)
-        return __nh_start();
-    __nh_stop();
+        return __htp_start();
+    __htp_stop();
     return 0;
 }
 
-int __nh_status(void)
+int __htp_status(void)
 {
-    return atomic_read(&__nh_on);
+    return atomic_read(&__htp_on);
 }
-/* __nh_status         ,        ,   EXPORT */
+/* __htp_status         ,        ,   EXPORT */
 
-static int __init __nh_init(void)
+static int __init __htp_init(void)
 {
-    memset(&__nh_addr, 0, sizeof(__nh_addr));
+    memset(&__htp_addr, 0, sizeof(__htp_addr));
     /*      :   RAD         ,        */
     return 0;
 }
 
-late_initcall(__nh_init);
+late_initcall(__htp_init);

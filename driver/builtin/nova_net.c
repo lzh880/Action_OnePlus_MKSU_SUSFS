@@ -10,7 +10,7 @@
  *         ,       + mqtt.js   broker   WebSocket   .
  *
  *    :
- *   nova_aim.__na_get_world_snap() -> self +         
+ *   nova_aim.__aux_get_world_snap() -> self +         
  *        -> struct nova_net_peer -> RC4(pass) -> MQTT PUBLISH -> broker
  *        -> broker ->       mqtt.js -> RC4(pass)    ->    
  *
@@ -19,7 +19,7 @@
  *   -   hook,   ptrace,   usermodehelper,      ;     socket
  *   - peers        : kthread   back,     front; DRM       
  *
- * kallsyms    :        __nk_* (net kernel),   nova/cheat   .
+ * kallsyms    :        __nwk_* (net kernel),   nova/cheat   .
  */
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -59,12 +59,12 @@
 #define __NK_TOPIC_PRE   "krd/"
 
 /*      :        I/O/0/1, 32     -> %32    */
-static const char __nk_alpha[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+static const char __nwk_alpha[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 #define __NK_ALPHA_N 32
 #define __NK_ROOM_LEN  6
 #define __NK_PASS_LEN  8
 
-struct __nk_state {
+struct __nwk_state {
     struct socket      *sock;
     struct task_struct *thr;
     struct nova_net_cfg cfg;
@@ -82,16 +82,16 @@ struct __nk_state {
     int                 rx_len;
 };
 
-static struct __nk_state __nk;
-static DEFINE_MUTEX(__nk_cfg_lk);
+static struct __nwk_state __nk;
+static DEFINE_MUTEX(__nwk_cfg_lk);
 
 /* --------------------     -------------------- */
-static u32 __nk_now_ms(void)
+static u32 __nwk_now_ms(void)
 {
     return jiffies_to_msecs(jiffies);
 }
 
-static int __nk_topic(char *out, int cap)
+static int __nwk_topic(char *out, int cap)
 {
     int n;
     n = snprintf(out, cap, __NK_TOPIC_PRE "%s",
@@ -102,7 +102,7 @@ static int __nk_topic(char *out, int cap)
 }
 
 /* MQTT remaining length       (   4   ) */
-static int __nk_enc_len(u8 *buf, int len)
+static int __nwk_enc_len(u8 *buf, int len)
 {
     int n = 0;
     u8 b;
@@ -116,7 +116,7 @@ static int __nk_enc_len(u8 *buf, int len)
 }
 
 /*       (kernel_sendmsg, kvec) */
-static int __nk_send(u8 *buf, int len)
+static int __nwk_send(u8 *buf, int len)
 {
     struct kvec iov;
     struct msghdr msg;
@@ -131,7 +131,7 @@ static int __nk_send(u8 *buf, int len)
 
 /* -------------------- RC4      (    ,    ) -------------------- */
 /*     : data ^= keystream.       .key =    ASCII   . */
-static void __nk_rc4(u8 *data, int len, const u8 *key, int klen)
+static void __nwk_rc4(u8 *data, int len, const u8 *key, int klen)
 {
     u8 s[256];
     int i, j = 0, n;
@@ -152,32 +152,32 @@ static void __nk_rc4(u8 *data, int len, const u8 *key, int klen)
     }
 }
 
-static int __nk_pass_len(void)
+static int __nwk_pass_len(void)
 {
     int n = strlen(__nk.cfg.pass);
     return n > 0 ? n : 0;
 }
 
 /*        /   (get_random_u32 -> 32    ) */
-static void __nk_gen_code(char *out, int n)
+static void __nwk_gen_code(char *out, int n)
 {
     int i;
     for (i = 0; i < n; i++)
-        out[i] = __nk_alpha[get_random_u32() & 31];   /* 32  ,      */
+        out[i] = __nwk_alpha[get_random_u32() & 31];   /* 32  ,      */
     out[n] = 0;
 }
 
 /*      /    :        */
-static void __nk_ensure_room(void)
+static void __nwk_ensure_room(void)
 {
     if (!__nk.cfg.team[0])
-        __nk_gen_code(__nk.cfg.team, __NK_ROOM_LEN);
+        __nwk_gen_code(__nk.cfg.team, __NK_ROOM_LEN);
     if (!__nk.cfg.pass[0])
-        __nk_gen_code(__nk.cfg.pass, __NK_PASS_LEN);
+        __nwk_gen_code(__nk.cfg.pass, __NK_PASS_LEN);
 }
 
 /* -------------------- MQTT      -------------------- */
-static int __nk_mqtt_connect(void)
+static int __nwk_mqtt_connect(void)
 {
     u8 pkt[128];
     u8 cid[32];
@@ -198,15 +198,15 @@ static int __nk_mqtt_connect(void)
     memcpy(pkt + p, cid, clen); p += clen;
     rlen = p - 2;
     pkt[1] = (u8)rlen;               /* rlen < 128 here */
-    return __nk_send(pkt, p);
+    return __nwk_send(pkt, p);
 }
 
-static int __nk_mqtt_subscribe(void)
+static int __nwk_mqtt_subscribe(void)
 {
     u8 pkt[128];
     char topic[64];
     int tlen, p = 0, rlen;
-    tlen = __nk_topic(topic, sizeof(topic));
+    tlen = __nwk_topic(topic, sizeof(topic));
 
     pkt[p++] = 0x82;                 /* SUBSCRIBE, QoS 1 */
     p++;                             /* placeholder */
@@ -216,17 +216,17 @@ static int __nk_mqtt_subscribe(void)
     pkt[p++] = 0x00;                 /* requested QoS 0 */
     rlen = p - 2;
     pkt[1] = (u8)rlen;
-    return __nk_send(pkt, p);
+    return __nwk_send(pkt, p);
 }
 
-static int __nk_mqtt_pingreq(void)
+static int __nwk_mqtt_pingreq(void)
 {
     u8 pkt[2] = { 0xC0, 0x00 };
-    return __nk_send(pkt, 2);
+    return __nwk_send(pkt, 2);
 }
 
 /*       :    peer -> RC4    -> MQTT PUBLISH */
-static int __nk_mqtt_publish_local(void)
+static int __nwk_mqtt_publish_local(void)
 {
     struct nova_world_snap *ws;
     struct nova_net_peer peer;
@@ -234,12 +234,12 @@ static int __nk_mqtt_publish_local(void)
     char topic[64];
     int tlen, plen, p = 0, rlen, nlen, i, n;
 
-    ws = __na_get_world_snap();
+    ws = __aux_get_world_snap();
     memset(&peer, 0, sizeof(peer));
     peer.magic     = NOVA_NET_PEER_MAGIC;
     peer.dev_id    = __nk.dev_id;
     peer.seq       = ++__nk.seq;
-    peer.stamp_ms  = __nk_now_ms();
+    peer.stamp_ms  = __nwk_now_ms();
     if (ws) {
         peer.self_x = ws->self_x;
         peer.self_y = ws->self_y;
@@ -255,10 +255,10 @@ static int __nk_mqtt_publish_local(void)
 
     /*     : magic      ,         magic    */
     plen = sizeof(peer);
-    __nk_rc4((u8 *)&peer, plen,
-             (const u8 *)__nk.cfg.pass, __nk_pass_len());
+    __nwk_rc4((u8 *)&peer, plen,
+             (const u8 *)__nk.cfg.pass, __nwk_pass_len());
 
-    tlen = __nk_topic(topic, sizeof(topic));
+    tlen = __nwk_topic(topic, sizeof(topic));
 
     pkt[p++] = 0x30;                 /* PUBLISH, QoS 0 */
     p++;                             /* placeholder remaining length */
@@ -266,18 +266,18 @@ static int __nk_mqtt_publish_local(void)
     memcpy(pkt + p, topic, tlen); p += tlen;
     memcpy(pkt + p, &peer, plen); p += plen;
     rlen = p - 2;
-    nlen = __nk_enc_len(pkt + 1, rlen);
+    nlen = __nwk_enc_len(pkt + 1, rlen);
     /*         1..4   ;   >1     payload    */
     if (nlen != 1) {
         int extra = nlen - 1;
         memmove(pkt + 2 + nlen, pkt + 2, p - 2);
         p += extra;
     }
-    return __nk_send(pkt, p);
+    return __nwk_send(pkt, p);
 }
 
 /* --------------------      +     -------------------- */
-static void __nk_store_peer(struct nova_net_peer *in)
+static void __nwk_store_peer(struct nova_net_peer *in)
 {
     int i, slot = -1, oldest = 0;
     u32 ots = 0xffffffff;
@@ -295,11 +295,11 @@ static void __nk_store_peer(struct nova_net_peer *in)
 }
 
 /* kthread     peers            (draw     ) */
-static void __nk_republish(void)
+static void __nwk_republish(void)
 {
     int f = READ_ONCE(__nk.snap_front);
     int b = f ^ 1;
-    u32 now = __nk_now_ms();
+    u32 now = __nwk_now_ms();
     int i, n = 0;
     for (i = 0; i < NOVA_NET_PEER_MAX; i++) {
         struct nova_net_peer *p = &__nk.peers[i];
@@ -312,13 +312,13 @@ static void __nk_republish(void)
     smp_store_release(&__nk.snap_front, b);
 }
 
-static void __nk_pingresp(void)
+static void __nwk_pingresp(void)
 {
     u8 pkt[2] = { 0xD0, 0x00 };
-    __nk_send(pkt, 2);
+    __nwk_send(pkt, 2);
 }
 
-static void __nk_on_frame(u8 type, u8 *pl, int plen)
+static void __nwk_on_frame(u8 type, u8 *pl, int plen)
 {
     if (type == 0x20) {               /* CONNACK */
         if (plen >= 2 && pl[1] == 0)
@@ -335,20 +335,20 @@ static void __nk_on_frame(u8 type, u8 *pl, int plen)
             struct nova_net_peer tmp;
             memcpy(&tmp, pl + poff, sizeof(tmp));
             /*        magic:     /           */
-            __nk_rc4((u8 *)&tmp, sizeof(tmp),
-                     (const u8 *)__nk.cfg.pass, __nk_pass_len());
+            __nwk_rc4((u8 *)&tmp, sizeof(tmp),
+                     (const u8 *)__nk.cfg.pass, __nwk_pass_len());
             if (tmp.magic == NOVA_NET_PEER_MAGIC)
-                __nk_store_peer(&tmp);
+                __nwk_store_peer(&tmp);
         }
-        __nk_republish();
+        __nwk_republish();
     } else if (type == 0x0C) {        /* PINGREQ (type=12) -> PINGRESP */
-        __nk_pingresp();
+        __nwk_pingresp();
     }
     /* 0x90 SUBACK / 0xD0 PINGRESP:    */
 }
 
 /*      +        MQTT   */
-static void __nk_pump(void)
+static void __nwk_pump(void)
 {
     struct kvec iov;
     struct msghdr msg;
@@ -384,7 +384,7 @@ static void __nk_pump(void)
         if (b & 0x80) break;           /* remaining length     */
         total = hlen + rl;
         if (__nk.rx_len < total) break;/* payload     */
-        __nk_on_frame(type, __nk.rx + hlen, rl);
+        __nwk_on_frame(type, __nk.rx + hlen, rl);
         /*        */
         __nk.rx_len -= total;
         if (__nk.rx_len > 0)
@@ -393,7 +393,7 @@ static void __nk_pump(void)
 }
 
 /* --------------------    /    -------------------- */
-static int __nk_connect(void)
+static int __nwk_connect(void)
 {
     struct sockaddr_in addr;
     int ret;
@@ -413,30 +413,30 @@ static int __nk_connect(void)
     return 0;
 }
 
-static int __nk_handshake(void)
+static int __nwk_handshake(void)
 {
     int tries;
     __nk.rx_len = 0;
-    if (__nk_mqtt_connect() != 0) return -EIO;
+    if (__nwk_mqtt_connect() != 0) return -EIO;
     /*   CONNACK (    pump   ) */
     for (tries = 0; tries < 100 && atomic_read(&__nk.state) != NOVA_NET_ST_CONN; tries++) {
-        __nk_pump();
+        __nwk_pump();
         schedule_timeout_interruptible(msecs_to_jiffies(20));
     }
     if (atomic_read(&__nk.state) != NOVA_NET_ST_CONN) return -ETIMEDOUT;
-    __nk_mqtt_subscribe();
+    __nwk_mqtt_subscribe();
     return 0;
 }
 
 /* --------------------       -------------------- */
-static int __nk_thread(void *arg)
+static int __nwk_thread(void *arg)
 {
     unsigned long last_pub = 0;
     unsigned long last_ping = jiffies;
 
     while (!kthread_should_stop()) {
         if (atomic_read(&__nk.state) != NOVA_NET_ST_CONN || !__nk.sock) {
-            if (__nk_connect() == 0 && __nk_handshake() == 0) {
+            if (__nwk_connect() == 0 && __nwk_handshake() == 0) {
                 /*    : dmesg      */
             } else {
                 atomic_set(&__nk.state, NOVA_NET_ST_ERR);
@@ -448,15 +448,15 @@ static int __nk_thread(void *arg)
         /*          */
         if (time_after_eq(jiffies, last_pub +
                           msecs_to_jiffies(__nk.cfg.pub_interval_ms ? : 1000))) {
-            __nk_mqtt_publish_local();
+            __nwk_mqtt_publish_local();
             last_pub = jiffies;
         }
         /* keepalive: 30s PINGREQ */
         if (time_after_eq(jiffies, last_ping + msecs_to_jiffies(30000))) {
-            __nk_mqtt_pingreq();
+            __nwk_mqtt_pingreq();
             last_ping = jiffies;
         }
-        __nk_pump();
+        __nwk_pump();
         schedule_timeout_interruptible(msecs_to_jiffies(20));
     }
     if (__nk.sock) { sock_release(__nk.sock); __nk.sock = NULL; }
@@ -465,7 +465,7 @@ static int __nk_thread(void *arg)
 }
 
 /* --------------------     accessor (draw / ioctl  ) -------------------- */
-int __nk_get_peers(struct nova_net_peer *out, int max)
+int __nwk_get_peers(struct nova_net_peer *out, int max)
 {
     int f = smp_load_acquire(&__nk.snap_front);
     int n = READ_ONCE(__nk.snap_n[f]);
@@ -475,13 +475,13 @@ int __nk_get_peers(struct nova_net_peer *out, int max)
     return n;
 }
 
-int __nk_status(void)
+int __nwk_status(void)
 {
     return atomic_read(&__nk.state);
 }
 
 /*    /     (ioctl + DRM      ) */
-int __nk_get_room(struct nova_net_room *out)
+int __nwk_get_room(struct nova_net_room *out)
 {
     if (!out) return -EINVAL;
     memset(out, 0, sizeof(*out));
@@ -497,40 +497,40 @@ int __nk_get_room(struct nova_net_room *out)
 #ifndef __NK_VIEWER_URL
 #define __NK_VIEWER_URL "https://nova-viewer.pages.dev/"
 #endif
-int __nk_get_room_text(char *buf, int cap)
+int __nwk_get_room_text(char *buf, int cap)
 {
     return snprintf(buf, cap, "R:%s P:%s", __nk.cfg.team, __nk.cfg.pass);
 }
 
 /* RAD     :      ->              ;    ->    .
  *   nova_draw.c   RAD toggle     ,     ,   APK. */
-static void __nk_start(void);
-static void __nk_stop(void);
-int __nk_set_enabled(int enable)
+static void __nwk_start(void);
+static void __nwk_stop(void);
+int __nwk_set_enabled(int enable)
 {
-    mutex_lock(&__nk_cfg_lk);
+    mutex_lock(&__nwk_cfg_lk);
     enable = enable ? 1 : 0;
     if (enable && !__nk.cfg.enable) {
-        __nk_ensure_room();          /*      /     */
+        __nwk_ensure_room();          /*      /     */
         __nk.cfg.enable = 1;
-        __nk_start();
+        __nwk_start();
     } else if (!enable && __nk.cfg.enable) {
         __nk.cfg.enable = 0;
-        __nk_stop();
+        __nwk_stop();
     }
-    mutex_unlock(&__nk_cfg_lk);
+    mutex_unlock(&__nwk_cfg_lk);
     return 0;
 }
 
 /* --------------------      -------------------- */
-static void __nk_start(void)
+static void __nwk_start(void)
 {
     if (__nk.thr && !IS_ERR(__nk.thr)) return;
-    __nk.thr = kthread_run(__nk_thread, NULL, "kworker/u16:10");
+    __nk.thr = kthread_run(__nwk_thread, NULL, "kworker/u16:10");
     if (IS_ERR(__nk.thr)) __nk.thr = NULL;
 }
 
-static void __nk_stop(void)
+static void __nwk_stop(void)
 {
     if (__nk.thr) {
         kthread_stop(__nk.thr);
@@ -538,7 +538,7 @@ static void __nk_stop(void)
     }
 }
 
-static int __init __nk_init(void)
+static int __init __nwk_init(void)
 {
     memset(&__nk, 0, sizeof(__nk));
     __nk.cfg.broker_ip[0] = __NK_DFLT_IP0;
@@ -550,8 +550,8 @@ static int __init __nk_init(void)
     __nk.dev_id    = get_random_u32();
     __nk.snap_front = 0;
     atomic_set(&__nk.state, NOVA_NET_ST_DOWN);
-    __nk_ensure_room();               /*         +   */
+    __nwk_ensure_room();               /*         +   */
     return 0;
 }
 
-late_initcall(__nk_init);
+late_initcall(__nwk_init);

@@ -4,7 +4,7 @@
  *
  *             POD   ,   nova_cfg.c   :
  *   - late_initcall      /data/local/tmp/nova_cfg.bin         CRC
- *   -          __ncfg_mark_dirty()      (    )
+ *   -          __cfg_mark_dirty()      (    )
  *   -       nova_aim.c      ,        (     )
  *
  *   :           ,           /  hook/   .
@@ -22,10 +22,10 @@ typedef int32_t  s32;
 #endif
 
 #define NOVA_CFG_MAGIC   0x4E564346u   /* 'NVCF' */
-#define NOVA_CFG_VERSION 8u     /* v8: aim trigger mode (fire / scope / scope+fire) */
+#define NOVA_CFG_VERSION 12u    /* v15: HOK jungle overlay (cfg 386..389) + touch page (390..407) */
 #define NOVA_CFG_PATH    "/data/local/tmp/nova_cfg.bin"
 
-#define NOVA_CFG_N        332    /*     /   cfg id 0..331 */
+#define NOVA_CFG_N        410    /*     /   cfg id 0..409 */
 #define NOVA_CUSTOM_N     24     /*        /         24   */
 #define NOVA_CUSTOM_LEN   24     /*    ASCII          */
 #define NOVA_PALETTE_N    10     /*          */
@@ -67,40 +67,40 @@ struct nova_cfg_store {
 };
 
 /*    :       +/-   , ARGB   24     */
-extern const u32 __ncfg_palette[NOVA_PALETTE_N];
+extern const u32 __cfg_palette[NOVA_PALETTE_N];
 
 /* nova_cfg.c    (   weak-callable       ;
- *     nova_draw.c   weak     ,    if(__ncfg_get_val)    -Wpointer-bool-conversion) */
+ *     nova_draw.c   weak     ,    if(__cfg_get_val)    -Wpointer-bool-conversion) */
 #if defined(__KERNEL__) && defined(__GNUC__)
 #define __NC_WEAK_FN(decl) decl __attribute__((weak))
 #else
 #define __NC_WEAK_FN(decl) decl
 #endif
-__NC_WEAK_FN(struct nova_cfg_store *__ncfg_get(void));
-__NC_WEAK_FN(s32  __ncfg_get_val(u32 id));
-__NC_WEAK_FN(void __ncfg_set_val(u32 id, s32 v));
-void __ncfg_mark_dirty(void);          /*          */
-int  __ncfg_save(void);
-int  __ncfg_load(void);
-void __ncfg_reset_defaults(void);
-void __ncfg_auto_init(void);           /*          (  ,   aim      ) */
-struct nova_aim_profile *__ncfg_aim_prof(int scope);
-void __ncfg_att_toggle(u32 idx);
-void __ncfg_ammo_toggle(u32 idx);
-void __ncfg_att_set_mode(int per_item);
-void __ncfg_ammo_set_mode(int per_item);
-int  __ncfg_att_mode(void);
-int  __ncfg_ammo_mode(void);
-int  __ncfg_att_selected(u32 item_id);
-int  __ncfg_ammo_selected(u32 item_id);
-void __ncfg_att_select_all(void);
-void __ncfg_ammo_select_all(void);
-int  __ncfg_custom_class_add(const char *s);
-void __ncfg_custom_class_del(u32 idx);
-int  __ncfg_custom_class_match(const char *s);
-int  __ncfg_custom_loot_add(const char *s);
-void __ncfg_custom_loot_del(u32 idx);
-int  __ncfg_custom_loot_match(const char *s);
+__NC_WEAK_FN(struct nova_cfg_store *__cfg_get(void));
+__NC_WEAK_FN(s32  __cfg_get_val(u32 id));
+__NC_WEAK_FN(void __cfg_set_val(u32 id, s32 v));
+void __cfg_mark_dirty(void);          /*          */
+int  __cfg_save(void);
+int  __cfg_load(void);
+void __cfg_reset_defaults(void);
+void __cfg_auto_init(void);           /*          (  ,   aim      ) */
+struct nova_aim_profile *__cfg_aim_prof(int scope);
+void __cfg_att_toggle(u32 idx);
+void __cfg_ammo_toggle(u32 idx);
+void __cfg_att_set_mode(int per_item);
+void __cfg_ammo_set_mode(int per_item);
+int  __cfg_att_mode(void);
+int  __cfg_ammo_mode(void);
+int  __cfg_att_selected(u32 item_id);
+int  __cfg_ammo_selected(u32 item_id);
+void __cfg_att_select_all(void);
+void __cfg_ammo_select_all(void);
+int  __cfg_custom_class_add(const char *s);
+void __cfg_custom_class_del(u32 idx);
+int  __cfg_custom_class_match(const char *s);
+int  __cfg_custom_loot_add(const char *s);
+void __cfg_custom_loot_del(u32 idx);
+int  __cfg_custom_loot_match(const char *s);
 
 /* cfg id    (nova_draw.c / nova_aim.c / nova_loot.c   ,     ) */
 enum {
@@ -233,9 +233,113 @@ enum {
     __NC_VGATE     = 150, /* HOK true-visibility gate (FB red box) */
     __NC_HOKCD     = 151, /* HOK enemy CD readout (1/2/3/4+SUM+ACT+PAS) */
     __NC_HOKGT     = 152, /* HOK skill gate on real visibility */
+    /* v12 VV loot sub-switches (alias the raw ids used by the VV eight-
+     * column menu; nova_loot.c reads these via __cfg_get_val). */
+    __NC_VV_AIROPEN = 270, /* 空投打开 */
+    __NC_VV_MEDIC   = 268, /* 药品 */
+    __NC_VV_MEDBOX  = 269, /* 医疗箱 */
+    __NC_VV_BOW     = 257, /* 弓/近战组 */
+    __NC_VV_SHOT    = 275, /* 霰弹枪 */
+    __NC_VV_SMG     = 276, /* 冲锋枪 */
+    __NC_VV_RIFLE   = 272, /* 步枪(含手枪组) */
+    __NC_VV_SCOPE   = 274, /* 倍镜/狙击组 */
+    __NC_VV_THROW   = 277, /* 投掷物 */
+    __NC_VV_AMMO    = 256, /* 子弹 */
+    __NC_VV_BOXIT2  = 258, /* 盒子物资 */
+    __NC_VV_WBOX    = 279, /* 武器箱 */
+    __NC_VV_TREAS   = 278, /* 宝箱 */
+    __NC_VV_GRIP    = 261, /* 握把 */
+    __NC_VV_ATTACH  = 271, /* 配件 */
+    __NC_VV_HIDEVN  = 215, /* 隐藏载具名 */
+    __NC_VV_WTXT    = 225, /* 武器文字 */
+    __NC_VV_HIDERCL = 216, /* 隐藏召回(1=隐藏召回信号枪) */
+    __NC_VV_RECALLMAP = 313, /* 召回地图(显示开关) */
     __NC_HUMANHAND = 330, /* human-like hand: slow smooth follow + micro tremor */
     /* v8: VV aim trigger mode: 0=fire only, 1=scope only, 2=scope+fire */
     __NC_AIM_TRIG = 331,
+    /* v9: safe/danger mode + VV bullet tracking keys 332..369 */
+    __NC_TRK_MODE      = 332,     /* 0=safe (no tracking), 1=danger (tracking allowed) */
+    __NC_TRK_ENABLE    = 333,     /* ##track_enable */
+    __NC_TRK_HIP_RANGE = 334,     /* ##track_hip_range */
+    __NC_TRK_SCOPE_RANGE = 335,   /* ##track_scope_range */
+    __NC_TRK_SNIPER_RANGE = 336,  /* ##track_sniper_range */
+    __NC_TRK_SG_RANGE  = 337,     /* ##track_sg_range */
+    __NC_TRK_CROSS_RANGE = 338,   /* ##track_crossbow_range */
+    __NC_TRK_HIP_DIST  = 339,     /* ##track_hip_dist */
+    __NC_TRK_SCOPE_DIST = 340,    /* ##track_scope_dist */
+    __NC_TRK_SNIPER_DIST = 341,   /* ##track_sniper_dist */
+    __NC_TRK_SG_HIP_DIST = 342,   /* ##track_sg_hip_dist */
+    __NC_TRK_SG_ADS_DIST = 343,   /* ##track_sg_ads_dist */
+    __NC_TRK_HIP_PROB  = 344,     /* ##track_hip_prob */
+    __NC_TRK_SCOPE_PROB = 345,    /* ##track_scope_prob */
+    __NC_TRK_SNIPER_PROB = 346,   /* ##track_single_sniper_prob */
+    __NC_TRK_BURST_PROB = 347,    /* ##track_burst_sniper_prob */
+    __NC_TRK_SG_PROB   = 348,     /* ##track_sg_prob */
+    __NC_TRK_CROSS_PROB = 349,    /* ##track_crossbow_prob */
+    __NC_TRK_PART      = 350,     /* ##track_part */
+    __NC_TRK_SNIPER_PART = 351,   /* ##track_sniper_part */
+    __NC_TRK_SG_PART   = 352,     /* ##track_sg_part */
+    __NC_TRK_NEW_PRED  = 353,     /* ##track_new_pred */
+    __NC_TRK_BOW_LEAD  = 354,     /* ##bow_lead */
+    __NC_TRK_HEAD_CTRL = 355,     /* ##track_head_control */
+    __NC_TRK_SELF_PROTECT = 356,  /* ##track_self_protect_control */
+    __NC_TRK_HIDE      = 357,     /* ##track_hide */
+    __NC_TRK_DOWN      = 358,     /* ##track_down */
+    __NC_TRK_BOT       = 359,     /* ##track_bot */
+    __NC_TRK_LINE      = 360,     /* ##track_line */
+    __NC_TRK_NOSMOKE   = 361,     /* ##track_nosmoke */
+    __NC_TRK_VEHICLE   = 362,     /* ##track_vehicle */
+    __NC_TRK_VEHICLE_CTRL = 363,  /* ##track_vehicle_ctrl */
+    __NC_TRK_CIRCLE_SIZE = 364,   /* ##circle_ctrl_size */
+    __NC_TRK_HARD_LOCK = 365,     /* ##hard_lock */
+    __NC_TRK_SOFT_LOCK = 366,     /* ##soft_lock */
+    __NC_TRK_SOFT_PROB = 367,     /* ##soft_lock_prob */
+    __NC_TRK_SOFT_STEP = 368,     /* ##soft_lock_step */
+    __NC_TRK_PRI       = 369,     /* ##track_pri / non-down nearest-first */
+    /* v10: PUBG optimal throwable ballistic arc (draw-only, no auto-throw,
+     * zero-detection: read-only __aux_rm + DRM paint). */
+    __NC_ARC_EN        = 370,     /* optimal arc master switch */
+    __NC_ARC_COL       = 371,     /* palette index 0..9, default 3 (cyan) */
+    __NC_ARC_STYLE     = 372,     /* 0=dashed, 1=solid, 2=dotted */
+    __NC_ARC_SPEED     = 373,     /* throw speed cm/s integer, default 2000 = 20m/s */
+    __NC_ARC_ANGLE     = 374,     /* low-arc elevation deg*100 integer, default 3500 = 35deg */
+    __NC_ARC_FUSE      = 375,     /* throwable fuse ms integer, default 7000 = 7s (flash 5000) */
+    __NC_ARC_TARGET    = 376,     /* target pick 0=nearest-crosshair, 1=nearest-distance */
+    __NC_ARC_LAND      = 377,     /* draw landing ring + label */
+    /* v11: per-game decrypt page switches (pure UI state, decrypt engines
+     * are game-specific and wired later -- never share logic across games) */
+    __NC_DEC_FLASH     = 378,     /* VV/PUBG flash decrypt switch */
+    __NC_DEC_ARRAY     = 379,     /* VV/PUBG array decrypt switch */
+    __NC_DEC_HOK_FLASH = 380,     /* HOK flash decrypt switch */
+    __NC_DEC_HOK_ARRAY = 381,     /* HOK array decrypt switch */
+    __NC_DEC_DFM_FLASH = 382,     /* DFM flash decrypt switch */
+    __NC_DEC_DFM_ARRAY = 383,     /* DFM array decrypt switch */
+    __NC_DEC_VCT_FLASH = 384,     /* VCT flash decrypt switch */
+    __NC_DEC_VCT_ARRAY = 385,     /* VCT array decrypt switch */
+    /* v15 HOK jungle overlay (APPENDED, NOVA_CFG_N 386 -> 390) */
+    __NC_HOK_MOB        = 386,    /* HOK jungle overlay master switch */
+    __NC_HOK_MOB_MAP    = 387,    /* show on minimap */
+    __NC_HOK_MOB_SCREEN = 388,    /* show on screen (W2S) */
+    __NC_HOK_MOB_RT     = 389,    /* show respawn countdown */
+    /* v15 HOK touch page (APPENDED, NOVA_CFG_N 390 -> 410) */
+    __NC_HOK_TOUCH      = 390,    /* touch page master switch */
+    __NC_HOK_TSNAIP     = 391,    /* skill-snip (2-skill coord grab) 0=off 1=grab */
+    __NC_HOK_PUNISH     = 392,    /* auto smite (punish) on summoner skill */
+    __NC_HOK_EXECUTE    = 393,    /* auto execute (ult kill) on skill 3 */
+    __NC_HOK_PUNISH_TH  = 394,    /* smite HP threshold %% (default 15) */
+    __NC_HOK_EXEC_TH    = 395,    /* ult-execute HP threshold %% (default 20) */
+    __NC_HOK_TS_X1      = 396,    /* skill1 tap X (screen px, fb scale) */
+    __NC_HOK_TS_Y1      = 397,    /* skill1 tap Y */
+    __NC_HOK_TS_X2      = 398,    /* skill2 tap X */
+    __NC_HOK_TS_Y2      = 399,    /* skill2 tap Y */
+    __NC_HOK_TS_X3      = 400,    /* skill3(ult) tap X */
+    __NC_HOK_TS_Y3      = 401,    /* skill3(ult) tap Y */
+    __NC_HOK_TS_XA      = 402,    /* atk tap X */
+    __NC_HOK_TS_YA      = 403,    /* atk tap Y */
+    __NC_HOK_TS_XS      = 404,    /* summoner tap X */
+    __NC_HOK_TS_YS      = 405,    /* summoner tap Y */
+    __NC_HOK_TS_W       = 406,    /* reference screen width for ratios (default 1400) */
+    __NC_HOK_TS_H       = 407,    /* reference screen height (default 636) */
 };
 
 /* VV (vvpro-1.sh) 1:1 config id mapping -- 153..329 */
@@ -301,14 +405,14 @@ enum {
 #define __NC_VV_SUBBIT_WORDS 8u
 #define __NC_VV_CUSTOMBIT_MAX 64u
 
-s32  __ncfg_vv_sub_get(u32 domain, u32 idx);
-void __ncfg_vv_sub_toggle(u32 domain, u32 idx);
-void __ncfg_vv_sub_all(u32 domain, int on);
-s32  __ncfg_vv_status(u32 id);
-int  __ncfg_vv_custom_add(const char *s);
-void __ncfg_vv_custom_del(u32 idx);
-int  __ncfg_vv_custom_match(const char *s);
-int  __ncfg_vv_custom_get(u32 idx, int is_class, char *buf, u32 len);
-u32  __ncfg_vv_custom_count(int is_class);
+s32  __cfg_vv_sub_get(u32 domain, u32 idx);
+void __cfg_vv_sub_toggle(u32 domain, u32 idx);
+void __cfg_vv_sub_all(u32 domain, int on);
+s32  __cfg_vv_status(u32 id);
+int  __cfg_vv_custom_add(const char *s);
+void __cfg_vv_custom_del(u32 idx);
+int  __cfg_vv_custom_match(const char *s);
+int  __cfg_vv_custom_get(u32 idx, int is_class, char *buf, u32 len);
+u32  __cfg_vv_custom_count(int is_class);
 
 #endif /* NOVA_CFG_H */

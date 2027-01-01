@@ -15,16 +15,16 @@ struct __vv_custom_row {
     u8 on;
 };
 
-/* Loaded from file by __ncfg_vv_custom_load(); index-stable until reload. */
+/* Loaded from file by __cfg_vv_custom_load(); index-stable until reload. */
 extern struct __vv_custom_row __vv_custom_loot[__VV_CUSTOM_MAX];
 extern u32 __vv_custom_loot_n;
 extern struct __vv_custom_row __vv_custom_lock[__VV_CUSTOM_MAX];
 extern u32 __vv_custom_lock_n;
 
-void __ncfg_vv_custom_load(void);
-void __ncfg_vv_custom_toggle(int is_lock, u32 idx);
-void __ncfg_vv_custom_set_color(int is_lock, u32 idx, u32 color);
-int  __ncfg_vv_custom_on(int is_lock, u32 idx);
-u32  __ncfg_vv_custom_color(int is_lock, u32 idx);
+void __cfg_vv_custom_load(void);
+void __cfg_vv_custom_toggle(int is_lock, u32 idx);
+void __cfg_vv_custom_set_color(int is_lock, u32 idx, u32 color);
+int  __cfg_vv_custom_on(int is_lock, u32 idx);
+u32  __cfg_vv_custom_color(int is_lock, u32 idx);
 
 #endif /* NOVA_VV_CUSTOM_H */

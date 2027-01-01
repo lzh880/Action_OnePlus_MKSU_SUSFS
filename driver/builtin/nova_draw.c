@@ -3204,7 +3204,7 @@ static void __gfx_bff_row(struct iosys_map *map, const struct drm_framebuffer *f
                          u32 fourcc, u32 x, u32 y, u32 w, const char *label,
                          int kind, s32 val, u32 cid)
 {
-    u32 sw = 32, sh = 14, sx = x + w - sw - 4, sy = y + 4;
+    u32 sw = 32, sx = x + w - sw - 4, sy = y + 4;
     __gfx_draw_menu_small(map, fb, x + 4, y + 4, label,
                          __gfx_bff_pixel(__ZQ_BFF_INK, fourcc));
     if (kind == 2 || kind == 1) {
@@ -3246,7 +3246,7 @@ static void __gfx_bff_paint_menu(struct iosys_map *map,
                                 const struct drm_framebuffer *fb, u32 fourcc,
                                 int gid, u32 page, u32 scroll)
 {
-    u32 c, r, rr, wn, k, col, row, card_idx;
+    u32 c, wn, k, row, card_idx;
     struct __gfx_widget *widgets = __gfx_cur_widgets(gid, &wn);
     const char *const *rn = __gfx_bff_rail_names(gid);
     u32 bg = __gfx_bff_pixel(__ZQ_BFF_BG, fourcc);

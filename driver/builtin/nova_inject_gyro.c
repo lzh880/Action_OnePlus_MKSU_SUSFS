@@ -6,9 +6,9 @@
  *     hook sensorservice/HAL .so   ;              .
  *
  *     [     ]          nova_aim.c   :
- *   nova_aim.c:        -> Humanizer -> __na_rate_x/y/z (Q16 rad/s   )
- *               __na_gr(s32*x,s32*y,s32*z)         
- *      :     60Hz   __na_gr() ->     fake     ,              
+ *   nova_aim.c:        -> Humanizer -> __aux_rate_x/y/z (Q16 rad/s   )
+ *               __aux_gr(s32*x,s32*y,s32*z)         
+ *      :     60Hz   __aux_gr() ->     fake     ,              
  *
  *        ,      :     /   hook /   maps    /   GOT /      .
  *
@@ -20,7 +20,7 @@
  *       self-defeating stealth, conflicts with "scan kprobe/ftrace all empty" rule - skip.
  *     - uinput fake device: getDeviceId can spot oversized device id - skip.
  *
- *   * Disable raw passthrough hard requirement: when __na_rate_x/y/z all 0 this driver
+ *   * Disable raw passthrough hard requirement: when __aux_rate_x/y/z all 0 this driver
  *     writes NO node / emits NO event. Raw sensor data passthrough (vv_gyrokm README:24).
  *
  *   Real-device calibration (see gyro kernel injection plan.md section 3): in-game gyro
@@ -28,7 +28,7 @@
  *   cover both type=4 and type=16.
  *
  * Hidden: built-in only (no MODULE_ * /module_exit, late_initcall), global static + codename
- * (__nig_*), no pr_* logs. Soft-float constraint: arm64 -mgeneral-regs-only, integer Q16.
+ * (__gyr_*), no pr_* logs. Soft-float constraint: arm64 -mgeneral-regs-only, integer Q16.
  */
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -68,9 +68,9 @@
 
 /*         (nova_aim.c     ,      cheat   ). weak   : aim
  *          ,     0 ->       no-op. */
-extern void __na_gr(s32 *x, s32 *y, s32 *z) __attribute__((weak));
+extern void __aux_gr(s32 *x, s32 *y, s32 *z) __attribute__((weak));
 
-static s32 __nig_clamp(s32 v)
+static s32 __gyr_clamp(s32 v)
 {
     if (v > __NIG_MAX_Q)  v = __NIG_MAX_Q;
     if (v < -__NIG_MAX_Q) v = -__NIG_MAX_Q;
@@ -78,7 +78,7 @@ static s32 __nig_clamp(s32 v)
 }
 
 /* Q16    ->        (    ,      /   ).      FP. */
-static s32 __nig_scale(s32 rate_q)
+static s32 __gyr_scale(s32 rate_q)
 {
     return (s32)(((s64)rate_q * (s64)__NIG_SCALE_Q) >> 16);
 }
@@ -92,7 +92,7 @@ static s32 __nig_scale(s32 rate_q)
  * "x y z",        sensors_event_t),   =  ,          .
  *    __NIG_FAKE_NODE    ->    no-op,        .
  */
-static void __nig_backend_emit(s32 x, s32 y, s32 z)
+static void __gyr_backend_emit(s32 x, s32 y, s32 z)
 {
     if (!__NIG_FAKE_NODE[0])
         return;                       /*       :    no-op */
@@ -103,47 +103,47 @@ static void __nig_backend_emit(s32 x, s32 y, s32 z)
 /* ==================================================================== */
 /* 60Hz    tick:     ->   /   ->                               */
 /* ==================================================================== */
-static void __nig_tick(void)
+static void __gyr_tick(void)
 {
     s32 rx = 0, ry = 0, rz = 0;
     s32 x, y, z;
 
-    if (__na_gr)
-        __na_gr(&rx, &ry, &rz);
+    if (__aux_gr)
+        __aux_gr(&rx, &ry, &rz);
 
     /*     0 (    /   ) ->         ,          */
     if (!rx && !ry && !rz)
         return;
 
-    x = __nig_scale(__nig_clamp(rx));
-    y = __nig_scale(__nig_clamp(ry));
-    z = __nig_scale(__nig_clamp(rz));
-    __nig_backend_emit(x, y, z);
+    x = __gyr_scale(__gyr_clamp(rx));
+    y = __gyr_scale(__gyr_clamp(ry));
+    z = __gyr_scale(__gyr_clamp(rz));
+    __gyr_backend_emit(x, y, z);
 }
 
-static struct work_struct __nig_work;
-static struct hrtimer __nig_timer;
+static struct work_struct __gyr_work;
+static struct hrtimer __gyr_timer;
 
-static void __nig_work_fn(struct work_struct *w)
+static void __gyr_work_fn(struct work_struct *w)
 {
     (void)w;
-    __nig_tick();
+    __gyr_tick();
 }
 
-static enum hrtimer_restart __nig_timer_fn(struct hrtimer *t)
+static enum hrtimer_restart __gyr_timer_fn(struct hrtimer *t)
 {
     (void)t;
-    schedule_work(&__nig_work);
+    schedule_work(&__gyr_work);
     hrtimer_forward_now(t, ms_to_ktime(1000 / __NIG_HZ));
     return HRTIMER_RESTART;
 }
 
-static int __init __nig_init(void)
+static int __init __gyr_init(void)
 {
-    INIT_WORK(&__nig_work, __nig_work_fn);
-    hrtimer_init(&__nig_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-    __nig_timer.function = __nig_timer_fn;
-    hrtimer_start(&__nig_timer, ms_to_ktime(1000 / __NIG_HZ), HRTIMER_MODE_REL);
+    INIT_WORK(&__gyr_work, __gyr_work_fn);
+    hrtimer_init(&__gyr_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+    __gyr_timer.function = __gyr_timer_fn;
+    hrtimer_start(&__gyr_timer, ms_to_ktime(1000 / __NIG_HZ), HRTIMER_MODE_REL);
     return 0;
 }
-late_initcall(__nig_init);
+late_initcall(__gyr_init);

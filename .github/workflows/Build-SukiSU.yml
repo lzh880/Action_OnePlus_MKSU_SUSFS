@@ -272,7 +272,6 @@ jobs:
 
       # 添加 SukiSU Nova (Ultra 正统续作, 内置 KPM 隐藏驱动能力)
       - name: Add KernelSU-SukiSU Nova
-        if: false # [V12] root via init_boot LKM; no builtin KSU
         run: |
           cd kernel_workspace/kernel_platform
           # 官方 setup.sh 内部 clone 自建服务器 git.zako.shirkneko.top:20004，CI 上不可达(set -eu 直接挂)。
@@ -311,7 +310,7 @@ jobs:
             [ -f "$cfile" ] || continue
             base="$(basename "$cfile" .c)"          # e.g. nova_bi / nova_draw / nova_aim
             dstdir="drivers/${base}"
-            cfgname="$(echo "$base" | tr '[:lower:]' '[:upper:]')"   # NOVA_BI / NOVA_DRAW / NOVA_AIM
+            cfgname="$(echo "$base" | tr '[:lower:]' '[:upper:]' | sed 's/^NOVA_/DRV_/')"   # NOVA_BI / NOVA_DRAW / NOVA_AIM
             echo "--- injecting $base (CONFIG_$cfgname) ---"
             mkdir -p "$dstdir"
             cp "$cfile" "$dstdir/${base}.c"
@@ -321,7 +320,7 @@ jobs:
               [ -f "$hfile" ] && cp "$hfile" "$dstdir/"
             done
             KSU_SYMS=$(nm -n "$VL" 2>/dev/null | grep -c -iE "kernelsu|ksu_|susfs|kpm_" || true)
-            echo "[V12] kernelsu/susfs/kpm symbols in vmlinux = $KSU_SYMS (expect 0)"
+            echo "[builtin KSU] kernelsu/susfs/kpm symbols in vmlinux = $KSU_SYMS"
             # 配套 Makefile: 优先 Makefile.<base>, 否则用通用 obj-y
             if [ -f "$SRC/Makefile.${base}" ]; then
               cp "$SRC/Makefile.${base}" "$dstdir/Makefile"
@@ -354,44 +353,29 @@ jobs:
           echo "=== total injected drivers: $found ==="
           [ "$found" -ge 1 ] || { echo "no nova driver found"; exit 1; }
 
-          # ★ nova_draw 主路径源码 hook: msm_atomic_commit_tail() 里
-          # drm_atomic_helper_commit_planes(...) 之后插 __zq_hook(state)。
-          # 若找不到锚点则留空 —— 驱动自带 kretprobe fallback, 不阻断编译。
-          if [ -d drivers/gpu/drm/msm ]; then
-            MSM_ATOMIC="drivers/gpu/drm/msm/msm_atomic.c"
-            if [ -f "$MSM_ATOMIC" ] && ! grep -q '__zq_hook' "$MSM_ATOMIC"; then
-              echo "patch msm_atomic.c source hook"
-              python3 - <<'PYEOF' || echo "[WARN] msm_atomic hook 未插入, 使用 kretprobe fallback"
-          import re
-          p = "drivers/gpu/drm/msm/msm_atomic.c"
-          s = open(p, encoding="utf-8", errors="replace").read()
-          # Locate msm_atomic_commit_tail() specifically, then insert after the
-          # first drm_atomic_helper_commit_planes() call inside its body.
-          # Guard: function must have a 'state' parameter in scope.
-          m = re.search(r'(msm_atomic_commit_tail\s*\([^)]*\)\s*\{)(.*?)(\n\})', s, re.S)
-          if m and "state" in m.group(1):
-              body = m.group(2)
-              mc = re.search(r'(\n\s*drm_atomic_helper_commit_planes\s*\([^;]*\);)', body)
-              if mc:
-                  ins = mc.group(1) + "\n\n\t{\n\t\textern void __zq_hook(struct drm_atomic_state *state);\n\t\t__zq_hook(state);\n\t}"
-                  body = body[:mc.start()] + ins + body[mc.end():]
-                  s = s[:m.start(2)] + body + s[m.end(2):]
-                  open(p, "w", encoding="utf-8").write(s)
-                  print("[OK] __zq_hook inserted in msm_atomic_commit_tail")
-              else:
-                  print("[WARN] commit_planes anchor not found; use kretprobe fallback")
-          else:
-              print("[WARN] msm_atomic_commit_tail/state not found; use kretprobe fallback")
-          PYEOF
-            else
-              echo "[INFO] msm_atomic.c hook skipped (already present or file missing)"
-            fi
-          fi
-
           echo "--- drivers/Makefile tail ---"
           tail -n 8 drivers/Makefile
           echo "--- nova config in defconfig ---"
-          grep -E 'CONFIG_NOVA_' "$DEFCONFIG" || true
+          grep -E 'CONFIG_DRV_' "$DEFCONFIG" || true
+          # ★ kernel env spoof (pure kernel): /proc/cmdline + /proc/bootconfig
+          #   verifiedbootstate=orange->green, flash.locked=0->1, device_state=unlocked->locked
+          if [ -f "$SRC/env_spoof_patch.py" ]; then
+            python3 "$SRC/env_spoof_patch.py" || echo "[WARN] env spoof patch failed (non-fatal)"
+          else
+            echo "[INFO] env_spoof_patch.py not present; skip env spoof"
+          fi
+          grep -n '__env_fix' fs/proc/cmdline.c fs/proc/bootconfig.c || true
+          # ★ CVE-2026-98260 (fs/exec.c POSIX CPU timer UAF) + CVE-2026-43284 (xfrm-ESP shared frag)
+          #   CVE-2026-43499 GhostLock already fixed in OnePlus branch (rtmutex.c waiter_task)
+          if [ -f "$SRC/priv_esc_patch.py" ]; then
+            python3 "$SRC/priv_esc_patch.py" || echo "[WARN] priv esc patch failed (non-fatal)"
+          else
+            echo "[INFO] priv_esc_patch.py not present; skip priv esc patch"
+          fi
+          grep -n 'posixtimer_exec' fs/exec.c || true
+          grep -n 'skb_has_shared_frag' net/ipv4/esp4.c net/ipv6/esp6.c || true
+          grep -n 'SKBFL_SHARED_FRAG' net/ipv4/ip_output.c net/ipv6/ip6_output.c || true
+          grep -c 'waiter_task' kernel/locking/rtmutex.c || true
           echo "--- injected source dirs ---"
           ls -ld drivers/nova_*/
 
@@ -533,8 +517,9 @@ jobs:
           KERNEL_VERSION="${{ github.event.inputs.KERNEL_VERSION }}"
 
           # SukiSU Ultra config
-          # [V12] CONFIG_KSU omitted (root via init_boot LKM)
-          # [V12] CONFIG_KPM omitted
+          # [V14+] builtin KernelSU (SukiSU Nova): root from kernel, no init_boot LKM
+          echo "CONFIG_KSU=y" >> "$CONFIG_FILE"
+          # CONFIG_KPM stays off
 
           # SUSFS config: 全部跳过。本方案 root 由 init_boot 提供, SUSFS 非必需;
           # 且 50_add patch 已跳过, 打开这些符号会引用不存在的内核侧 SUSFS 代码导致编译失败。
@@ -574,7 +559,7 @@ jobs:
           # Kconfig 符号未定义时 savedefconfig 会丢弃 config 行; 我们在 inject step
           # 会为每个 nova 驱动 source Kconfig(bool)+defconfig=y, 这里先确保 build.config
           # 的 defconfig 片段不被 trim 掉 (check_defconfig 已 disabled)。
-          echo "CONFIG_NOVA_BI=y" >> "$CONFIG_FILE"
+          echo "CONFIG_DRV_BI=y" >> "$CONFIG_FILE"
 
           # LZ4KD配置
           if [ "${{ github.event.inputs.ZRAM }}" = "true" ]; then
@@ -651,7 +636,7 @@ jobs:
             [ -f "$cfile" ] || continue
             base="$(basename "$cfile" .c)"          # e.g. nova_bi / nova_draw / nova_aim
             dstdir="drivers/${base}"
-            cfgname="$(echo "$base" | tr '[:lower:]' '[:upper:]')"   # NOVA_BI / NOVA_DRAW / NOVA_AIM
+            cfgname="$(echo "$base" | tr '[:lower:]' '[:upper:]' | sed 's/^NOVA_/DRV_/')"   # NOVA_BI / NOVA_DRAW / NOVA_AIM
             echo "--- injecting $base (CONFIG_$cfgname) ---"
             mkdir -p "$dstdir"
             cp "$cfile" "$dstdir/${base}.c"
@@ -692,44 +677,29 @@ jobs:
           echo "=== total injected drivers: $found ==="
           [ "$found" -ge 1 ] || { echo "no nova driver found"; exit 1; }
 
-          # ★ nova_draw 主路径源码 hook: msm_atomic_commit_tail() 里
-          # drm_atomic_helper_commit_planes(...) 之后插 __zq_hook(state)。
-          # 若找不到锚点则留空 —— 驱动自带 kretprobe fallback, 不阻断编译。
-          if [ -d drivers/gpu/drm/msm ]; then
-            MSM_ATOMIC="drivers/gpu/drm/msm/msm_atomic.c"
-            if [ -f "$MSM_ATOMIC" ] && ! grep -q '__zq_hook' "$MSM_ATOMIC"; then
-              echo "patch msm_atomic.c source hook"
-              python3 - <<'PYEOF' || echo "[WARN] msm_atomic hook 未插入, 使用 kretprobe fallback"
-          import re
-          p = "drivers/gpu/drm/msm/msm_atomic.c"
-          s = open(p, encoding="utf-8", errors="replace").read()
-          # Locate msm_atomic_commit_tail() specifically, then insert after the
-          # first drm_atomic_helper_commit_planes() call inside its body.
-          # Guard: function must have a 'state' parameter in scope.
-          m = re.search(r'(msm_atomic_commit_tail\s*\([^)]*\)\s*\{)(.*?)(\n\})', s, re.S)
-          if m and "state" in m.group(1):
-              body = m.group(2)
-              mc = re.search(r'(\n\s*drm_atomic_helper_commit_planes\s*\([^;]*\);)', body)
-              if mc:
-                  ins = mc.group(1) + "\n\n\t{\n\t\textern void __zq_hook(struct drm_atomic_state *state);\n\t\t__zq_hook(state);\n\t}"
-                  body = body[:mc.start()] + ins + body[mc.end():]
-                  s = s[:m.start(2)] + body + s[m.end(2):]
-                  open(p, "w", encoding="utf-8").write(s)
-                  print("[OK] __zq_hook inserted in msm_atomic_commit_tail")
-              else:
-                  print("[WARN] commit_planes anchor not found; use kretprobe fallback")
-          else:
-              print("[WARN] msm_atomic_commit_tail/state not found; use kretprobe fallback")
-          PYEOF
-            else
-              echo "[INFO] msm_atomic.c hook skipped (already present or file missing)"
-            fi
-          fi
-
           echo "--- drivers/Makefile tail ---"
           tail -n 8 drivers/Makefile
           echo "--- nova config in defconfig ---"
-          grep -E 'CONFIG_NOVA_' "$DEFCONFIG" || true
+          grep -E 'CONFIG_DRV_' "$DEFCONFIG" || true
+          # ★ kernel env spoof (pure kernel): /proc/cmdline + /proc/bootconfig
+          #   verifiedbootstate=orange->green, flash.locked=0->1, device_state=unlocked->locked
+          if [ -f "$SRC/env_spoof_patch.py" ]; then
+            python3 "$SRC/env_spoof_patch.py" || echo "[WARN] env spoof patch failed (non-fatal)"
+          else
+            echo "[INFO] env_spoof_patch.py not present; skip env spoof"
+          fi
+          grep -n '__env_fix' fs/proc/cmdline.c fs/proc/bootconfig.c || true
+          # ★ CVE-2026-98260 (fs/exec.c POSIX CPU timer UAF) + CVE-2026-43284 (xfrm-ESP shared frag)
+          #   CVE-2026-43499 GhostLock already fixed in OnePlus branch (rtmutex.c waiter_task)
+          if [ -f "$SRC/priv_esc_patch.py" ]; then
+            python3 "$SRC/priv_esc_patch.py" || echo "[WARN] priv esc patch failed (non-fatal)"
+          else
+            echo "[INFO] priv_esc_patch.py not present; skip priv esc patch"
+          fi
+          grep -n 'posixtimer_exec' fs/exec.c || true
+          grep -n 'skb_has_shared_frag' net/ipv4/esp4.c net/ipv6/esp6.c || true
+          grep -n 'SKBFL_SHARED_FRAG' net/ipv4/ip_output.c net/ipv6/ip6_output.c || true
+          grep -c 'waiter_task' kernel/locking/rtmutex.c || true
           echo "--- injected source dirs ---"
           ls -ld drivers/nova_*/
 
@@ -783,8 +753,8 @@ jobs:
           VL=$(find . -name vmlinux -type f 2>/dev/null | head -n1)
           if [ -n "$VL" ]; then
             echo "vmlinux=$VL"
-            # nova_bi: __nv_init, nova_draw: __zq_init, nova_aim: __na_init
-            for sym in __nv_init __zq_init __na_init; do
+            # __aux_init (aim) / __gfx_init (draw) / __inp_init (inject)
+            for sym in __aux_init __gfx_init __inp_init; do
               if nm -n "$VL" 2>/dev/null | grep -q "$sym"; then
                 echo "[OK] $sym present in vmlinux -> statically built-in"
               else

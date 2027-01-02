@@ -20,7 +20,27 @@
 #include "nova_cfg_access.h"
 #include "nova_gfx.h"
 #include "nova_vv_ui.h"
+#include "nova_dec.h"
 #define __VV_SLD_F_AIMPROF 1u
+
+u32 __vv_lay_w = 520;
+u32 __vv_lay_h = 420;
+u32 __vv_lay_row_h = 21;
+u32 __vv_font_scale = 1;
+
+void __vv_lay_update(void)
+{
+    s32 sz = __gfx_cfg_get(__VV_HOME_SIZE);
+    s32 lb = __gfx_cfg_get(__VV_CM_LIST_BIG);
+    s32 fs = __gfx_cfg_get(__VV_CM_FONT);
+
+    if (sz < 0) sz = 0;
+    if (sz > 100) sz = 100;
+    __vv_lay_w = 400u + (u32)sz * 12u / 10u;
+    __vv_lay_h = 320u + (u32)sz;
+    __vv_lay_row_h = lb ? 30u : 21u;
+    __vv_font_scale = (fs >= 50) ? 2u : 1u;
+}
 
 /* v16: menu row view-model -- build (cfg -> view) is split from draw (pixels). */
 enum {
@@ -687,6 +707,7 @@ void __gfx_vv_paint_menu(struct iosys_map *map,
                                const struct drm_framebuffer *fb, u32 fourcc,
                                u32 page, u32 scroll)
 {
+    __vv_lay_update();
     u32 c, r, bg, bd, hd, txt, val, sep;
     if (READ_ONCE(__gfx_palette_open)) {
         __gfx_palette_paint(map, fb, fourcc);
@@ -788,6 +809,23 @@ void __gfx_vv_paint_menu(struct iosys_map *map,
             __gfx_vv_draw_row(map, fb, fourcc, cx + 2,
                              __VV_CARD_TOP + r * __ZQ_ROW_H,
                              __VV_CARD_W - 4, &vm);
+        }
+    }
+    /* v16: decrypt page -- VV-style "decrypt status & description" list */
+    if (page == 9) {
+        u32 sy = __VV_CARD_TOP + __VV_C_9_0_N * __ZQ_ROW_H + 8;
+        u32 i;
+
+        __gfx_draw_menu_small(map, fb, __ZQ_GRID_X + 4, sy, "解密状态与描述", val);
+        sy += __ZQ_ROW_H;
+        for (i = 0; i < NOVA_DEC_ITEM_N; i++) {
+            const struct nova_dec_item *di = __dec_item(i);
+            if (!di) continue;
+            __gfx_draw_menu_small(map, fb, __ZQ_GRID_X + 8, sy, di->name, txt);
+            sy += __ZQ_ROW_H;
+            __gfx_draw_menu_small(map, fb, __ZQ_GRID_X + 12, sy,
+                                 __dec_state_text(di->state), val);
+            sy += __ZQ_ROW_H;
         }
     }
 }
@@ -1062,8 +1100,11 @@ const struct __vv_tgl __vv_tgls[] = {
     { 12, __VV_TGL_AIM_EN, 0, 0 },
     { 13, __VV_TGL_RECOIL_EN, 0, 0 },
     { __NC_TRK_ENABLE, __VV_TGL_MSG, "TRACK ON", "TRACK OFF" },
-    { __NC_DEC_FLASH, __VV_TGL_MSG, "FLASH DEC ON (PUBG)", "FLASH DEC OFF" },
-    { __NC_DEC_ARRAY, __VV_TGL_MSG, "ARRAY DEC ON (PUBG)", "ARRAY DEC OFF" },
+    { __NC_DEC_FLASH, __VV_TGL_MSG, "FLASH FIX ON", "FLASH FIX OFF" },
+    { __NC_DEC_COORD, __VV_TGL_MSG, "COORD FILTER ON", "COORD FILTER OFF" },
+    { __NC_DEC_KEY, __VV_TGL_MSG, "KEY DEC ON", "KEY DEC OFF" },
+    { __NC_DEC_OBJARR, __VV_TGL_MSG, "OBJARR DEC ON", "OBJARR DEC OFF" },
+    { __NC_DEC_MODEL, __VV_TGL_MSG, "MODEL DEC ON", "MODEL DEC OFF" },
 };
 
 void __gfx_vv_tgl(u32 id, s32 nv)
@@ -1085,6 +1126,7 @@ void __gfx_vv_tgl(u32 id, s32 nv)
 bool __gfx_vv_touch(int x, int y, int dy)
 {
     u32 page, scroll, mx, c, r, cx, half, id;
+    __vv_lay_update();
     const struct __vv_item *it;
     if (READ_ONCE(__gfx_palette_open)) {
         if ((u32)y < __ZQ_PAL_BY || (u32)y >= __ZQ_PAL_BY + __ZQ_PAL_BH ||

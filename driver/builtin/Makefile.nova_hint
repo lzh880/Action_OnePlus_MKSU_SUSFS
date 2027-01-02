@@ -1,0 +1,2 @@
+# nova_hint - event hint banners, built-in only. Never emit a .ko.
+obj-y += nova_hint.o

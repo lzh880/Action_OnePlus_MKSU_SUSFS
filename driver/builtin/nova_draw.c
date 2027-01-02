@@ -184,7 +184,7 @@ extern const u32 *__aux_get_mvp(void)
 #define HOK_MOB_OVERLORD  2
 struct nova_hok_mob {
     int kind, alive, hp, hp_max, respawn_s;
-    float wx, wy;
+    int wx, wy;
 };
 struct nova_hok_mob_snap {
     u32 n;
@@ -4817,7 +4817,6 @@ after_menu:
              * derived from mob world meters mapped into that box. Real
              * corners come from a later one-shot HUD calibration. */
             u32 mmx0 = 60, mmy0 = 60, mmw = 370, mmh = 370;
-            float mm_span = 15000.0f;   /* meters mapped across minimap */
             for (mi = 0; mi < ms->n && mi < NOVA_HOK_MOB_MAX; mi++) {
                 const struct nova_hok_mob *mb = &ms->m[mi];
                 u32 col = (mb->kind == HOK_MOB_OVERLORD)
@@ -4836,8 +4835,9 @@ after_menu:
                                      mb->hp, col, 1);
                     }
                     if (show_map) {
-                        u32 dx = mmx0 + (u32)((mb->wx / mm_span) * (float)mmw);
-                        u32 dy = mmy0 + (u32)((mb->wy / mm_span) * (float)mmh);
+                        /* integer mapping: wx/wy in cm, 1500000 cm span (was 15000 m float) */
+                        u32 dx = (u32)((s32)mmx0 + (s32)((s64)mb->wx * (s64)mmw / 1500000));
+                        u32 dy = (u32)((s32)mmy0 + (s32)((s64)mb->wy * (s64)mmh / 1500000));
                         __gfx_circle(&map[0], fb, dx, dy,
                                     (mb->kind != HOK_MOB_CREEP) ? 4u : 2u, col);
                     }

@@ -1,4 +1,4 @@
-config NOVA_DRAW
+config DRV_DRAW
 	bool "drm helper (built-in)"
 	default y
 	depends on DRM

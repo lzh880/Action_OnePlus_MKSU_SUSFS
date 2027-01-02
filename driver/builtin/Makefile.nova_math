@@ -1,0 +1,2 @@
+# nova_math - Q16 fixed-point math core, built-in only. Never emit a .ko.
+obj-y += nova_math.o

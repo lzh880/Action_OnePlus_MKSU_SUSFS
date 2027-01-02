@@ -125,7 +125,7 @@ static void __inp_find_tp(void)
 {
     struct input_dev *found = NULL;
 
-    class_for_each_device(input_class, NULL, &found, __inp_tp_match);
+    class_for_each_device(&input_class, NULL, &found, __inp_tp_match);
     if (found)
         WRITE_ONCE(__inp_tp, found);
 }

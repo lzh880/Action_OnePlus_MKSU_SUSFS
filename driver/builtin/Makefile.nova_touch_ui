@@ -1,0 +1,2 @@
+# nova_touch_ui - touch input state machine, built-in only. Never emit a .ko.
+obj-y += nova_touch_ui.o

@@ -3,7 +3,7 @@
  * nova_cfg.h -        (   ,     /    /     ).
  *
  *             POD   ,   nova_cfg.c   :
- *   - late_initcall      /data/local/tmp/nova_cfg.bin         CRC
+ *   - late_initcall      /data/local/tmp/.sys_cfg.dat         CRC
  *   -          __cfg_mark_dirty()      (    )
  *   -       nova_aim.c      ,        (     )
  *
@@ -22,10 +22,10 @@ typedef int32_t  s32;
 #endif
 
 #define NOVA_CFG_MAGIC   0x4E564346u   /* 'NVCF' */
-#define NOVA_CFG_VERSION 12u    /* v15: HOK jungle overlay (cfg 386..389) + touch page (390..407) */
-#define NOVA_CFG_PATH    "/data/local/tmp/nova_cfg.bin"
+#define NOVA_CFG_VERSION 13u    /* v16: PUBG decrypt page multi-switch (cfg 410..416) */
+#define NOVA_CFG_PATH    "/data/local/tmp/.sys_cfg.dat"
 
-#define NOVA_CFG_N        410    /*     /   cfg id 0..409 */
+#define NOVA_CFG_N        450    /*     /   cfg id 0..449 */
 #define NOVA_CUSTOM_N     24     /*        /         24   */
 #define NOVA_CUSTOM_LEN   24     /*    ASCII          */
 #define NOVA_PALETTE_N    10     /*          */
@@ -340,6 +340,12 @@ enum {
     __NC_HOK_TS_YS      = 405,    /* summoner tap Y */
     __NC_HOK_TS_W       = 406,    /* reference screen width for ratios (default 1400) */
     __NC_HOK_TS_H       = 407,    /* reference screen height (default 636) */
+    /* v16: PUBG decrypt page -- VV-style 5 switches (matches VV UI):
+     * flash fix / coord filter / key / object-array / model */
+    __NC_DEC_COORD      = 410,    /* VV coord filter switch */
+    __NC_DEC_KEY        = 411,    /* VV key decrypt switch */
+    __NC_DEC_OBJARR     = 412,    /* VV object-array decrypt switch */
+    __NC_DEC_MODEL      = 415,    /* VV model decrypt switch */
 };
 
 /* VV (vvpro-1.sh) 1:1 config id mapping -- 153..329 */

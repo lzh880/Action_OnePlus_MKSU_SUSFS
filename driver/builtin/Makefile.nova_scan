@@ -1,0 +1,2 @@
+# nova_scan - target/throwable scan, built-in only. Never emit a .ko.
+obj-y += nova_scan.o

@@ -1,0 +1,2 @@
+# nova_hok_ui - HOK-specific UI, built-in only. Never emit a .ko.
+obj-y += nova_hok_ui.o

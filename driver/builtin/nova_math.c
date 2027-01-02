@@ -97,6 +97,10 @@ void __aux_stf(void *p, u32 bits)
 
 /* private PRNG (xorshift32) */
 static u32 __aux_rng = 0x12345678u;
+void __aux_rand_seed(u32 s)
+{
+    __aux_rng = s | 1u;
+}
 u32 __aux_rand(void)
 {
     u32 x = __aux_rng;

@@ -521,6 +521,11 @@ jobs:
           echo "CONFIG_KSU=y" >> "$CONFIG_FILE"
           # CONFIG_KPM stays off
 
+          # WLAN/BT: qca_cld3_wcn7750 needs cfg80211 symbols (v14 dmesg: 45 Unknown symbol)
+          for k in CFG80211 CFG80211_WEXT RFKILL; do
+            echo "CONFIG_$k=y" >> "$CONFIG_FILE"
+          done
+
           # SUSFS config
           for k in KSU_SUSFS KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT KSU_SUSFS_SUS_KSTAT KSU_SUSFS_TRY_UMOUNT KSU_SUSFS_SPOOF_UNAME KSU_SUSFS_ENABLE_LOG KSU_SUSFS_SUS_MAP KSU_SUSFS_OPEN_REDIRECT KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS; do
             echo "CONFIG_$k=y" >> "$CONFIG_FILE"

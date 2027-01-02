@@ -22,12 +22,18 @@
 #define NOVA_TRK_DFM  3   /* dfm      (libUE5.so / main so, to be dumped) */
 #define NOVA_TRK_VCT  4   /* codev    (libUE4.so) */
 
+#define NOVA_TRK_HOPS 6
+
 struct nova_trk_field {
-    u64 rel;        /* offset relative to game module base; 0 = unavailable */
+    u64 rel;        /* v1: offset relative to game module base; 0 = unavailable */
     u32 width;      /* 1 / 2 / 4 / 8 bytes */
     u32 mask;       /* 1 = enable disable-once flag field, 0 = numeric spread */
     u32 bit;        /* bit index for mask field */
     s32 scale;      /* Q16 multiplier for numeric spread, 0 = passthrough */
+    u32 goff;       /* v2 read-chain: module offset of global pointer slot; 0 = unused */
+    u32 nhops;      /* number of pointer hops (0..NOVA_TRK_HOPS) */
+    u32 hops[NOVA_TRK_HOPS]; /* per-hop offsets: v = *(u64 *)(v + hops[i]) */
+    u32 field;      /* final field offset added to resolved object */
 };
 
 struct nova_trk_game {

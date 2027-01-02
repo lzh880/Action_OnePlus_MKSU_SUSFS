@@ -1,0 +1,2 @@
+# nova_drm - DRM paint pump + lifecycle, built-in only. Never emit a .ko.
+obj-y += nova_drm.o

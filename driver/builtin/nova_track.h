@@ -45,7 +45,7 @@ struct nova_trk_game {
 static const struct nova_trk_game __trk_games[4] = {
     {
         .game_id   = NOVA_TRK_PUBG,
-        .so_crc    = 0, /* fill from real pubgmhd_libUE4.so CRC32 on device */
+        .so_crc    = 0xdfc5b4fdu, /* CRC32 of pubgmhd_libUE4.so 1.39.13 (392107320B) */
         .cfg_mode  = __NC_TRK_MODE,
         .cfg_enable= __NC_TRK_ENABLE,
         .cfg_prob  = __NC_TRK_HIP_PROB,     /* 344, hip */
@@ -60,7 +60,7 @@ static const struct nova_trk_game __trk_games[4] = {
     },
     {
         .game_id   = NOVA_TRK_HOK,
-        .so_crc    = 0, /* fill from real sgame_libUE4.so CRC32 on device */
+        .so_crc    = 0x1ac90eb2u, /* CRC32 of sgame libil2cpp.so 12.1.1.1 (237442792B) */
         .cfg_mode  = __NC_TRK_MODE,
         .cfg_enable= __NC_TRK_ENABLE,
         .cfg_prob  = __NC_TRK_HIP_PROB,
@@ -75,7 +75,7 @@ static const struct nova_trk_game __trk_games[4] = {
     },
     {
         .game_id   = NOVA_TRK_DFM,
-        .so_crc    = 0, /* fill from real dfm main so CRC32 (main logic not in dfm_libUE4.so) */
+        .so_crc    = 0x314e8516u, /* CRC32 of dfm_libUE4.so 1.201.37119.49 (561598448B) */
         .cfg_mode  = __NC_TRK_MODE,
         .cfg_enable= __NC_TRK_ENABLE,
         .cfg_prob  = __NC_TRK_HIP_PROB,
@@ -90,7 +90,7 @@ static const struct nova_trk_game __trk_games[4] = {
     },
     {
         .game_id   = NOVA_TRK_VCT,
-        .so_crc    = 0, /* fill from real codev_libUE4.so CRC32 (InAccuracyMultiple) */
+        .so_crc    = 0xb58d61dfu, /* CRC32 of codev_libUE4.so (191544800B) */
         .cfg_mode  = __NC_TRK_MODE,
         .cfg_enable= __NC_TRK_ENABLE,
         .cfg_prob  = __NC_TRK_HIP_PROB,

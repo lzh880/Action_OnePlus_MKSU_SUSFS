@@ -1,0 +1,2 @@
+# nova_menu_tables - per-game menu widget tables, built-in only. Never emit a .ko.
+obj-y += nova_menu_tables.o

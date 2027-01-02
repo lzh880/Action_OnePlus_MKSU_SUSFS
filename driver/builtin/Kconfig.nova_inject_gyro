@@ -1,4 +1,4 @@
-config NOVA_INJECT_GYRO
+config DRV_INJECT_GYRO
 	bool "in-kernel gyro angular-rate injector (consumer skeleton)"
 	default y
 	help

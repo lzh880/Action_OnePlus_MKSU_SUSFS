@@ -1,0 +1,12 @@
+config DRV_DEC
+	bool "PUBG local decrypt (decode) engine (built-in)"
+	default y
+	help
+	  Built-in PUBG local decrypt/decode engine: VV-style state machine
+	  (UNINIT -> WAIT_PID -> WAIT_RD -> READY) plus three decode items
+	  (array decrypt, coord decrypt, model decrypt) driven by the five
+	  decrypt page switches. Pure read only (access_process_vm flags=0);
+	  never writes, never hooks, never touches .text / GOT / PTE / HWBP.
+
+	  Say Y to compile into the kernel image. This option is bool (not
+	  tristate) on purpose: it must never become a loadable module.

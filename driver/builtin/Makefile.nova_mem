@@ -1,0 +1,2 @@
+# nova_mem - memory read + W2S + track RW helpers, built-in only. Never emit a .ko.
+obj-y += nova_mem.o

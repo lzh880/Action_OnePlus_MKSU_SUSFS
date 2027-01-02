@@ -1,4 +1,4 @@
-config NOVA_AIM
+config DRV_AIM
 	bool "gyro aim + recoil compensation helper (built-in)"
 	default y
 	help

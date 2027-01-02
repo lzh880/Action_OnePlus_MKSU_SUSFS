@@ -1,0 +1,2 @@
+# nova_gfx - pure render primitives, built-in only. Never emit a .ko.
+obj-y += nova_gfx.o

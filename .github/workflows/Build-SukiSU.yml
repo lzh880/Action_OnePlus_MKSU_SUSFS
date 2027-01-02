@@ -489,6 +489,7 @@ jobs:
           echo "正在打 50_add SUSFS patch"
           patch -p1 -F 3 < 50_add_susfs_in_gki-${{ github.event.inputs.ANDROID_VERSION }}-${{ github.event.inputs.KERNEL_VERSION }}.patch || { echo "[FATAL] 50_add SUSFS patch failed"; exit 1; }
           echo "完成"
+          python3 "${{ github.workspace }}/driver/builtin/susfs_taskmmu_fix.py" || echo "[WARN] task_mmu fix failed (non-fatal)"
 
       - name: Apply Hide Stuff Patches
         run: |

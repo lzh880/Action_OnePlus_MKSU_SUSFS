@@ -116,6 +116,7 @@
 #include "nova_scan.h"
 #include "nova_weapon.h"
 #include "nova_pick.h"
+#include "nova_dec.h"
 
 
 /* humanizer timing + axis map (integers, no FP) */
@@ -482,6 +483,7 @@ static void __aux_tick(void)
     }
     __aux_moba_vel_tick();     /* MOBA          (        ) */
     __aux_hok_auto_tap();      /* v15 HOK touch: auto smite / ult-execute    */
+    __dec_tick();              /* PUBG local decrypt engine: state + decode  */
     /* VV trigger gate: aim output runs ONLY when the selected trigger is active.
      * mode 0 = fire held (default, backwards compatible with old cfg);
      * mode 1 = scope edge -> one-shot lock toward target inside aim circle;

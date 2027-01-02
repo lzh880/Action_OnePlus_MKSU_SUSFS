@@ -1,0 +1,2 @@
+# nova_loot_ui - loot/group sub-page UI, built-in only. Never emit a .ko.
+obj-y += nova_loot_ui.o

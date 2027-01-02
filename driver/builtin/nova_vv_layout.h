@@ -273,10 +273,13 @@ static const struct __vv_item __vv_c_8_2[] = {
 };
 #define __VV_C_8_2_N 7
 static const struct __vv_item __vv_c_9_0[] = {
-    { 378, 0, "闪框解密" },
-    { 379, 0, "数组解密" },
+    { 378, 0, "修复闪框" },
+    { 410, 0, "坐标过滤" },
+    { 411, 0, "密钥解密" },
+    { 412, 0, "对象数组解密" },
+    { 415, 0, "模型解密" },
 };
-#define __VV_C_9_0_N 2
+#define __VV_C_9_0_N 5
 
 /* v9: VV-style bullet tracking rail (all 36 VV tracking keys + safe/danger gate). */
 static const struct __vv_item __vv_c_7_0[] = {
@@ -385,7 +388,7 @@ static const u8 __vv_card_rows[__VV_RAILS][3] = {
     { 15, 19, 13 },
     { 14, 10, 9 },
     { 2, 7 },
-    { 2 },
+    { 5 },
 };
 
 #endif /* NOVA_VV_LAYOUT_H */

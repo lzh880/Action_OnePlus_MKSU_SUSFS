@@ -1,0 +1,2 @@
+# nova_snap - snapshot buffers + accessors, built-in only. Never emit a .ko.
+obj-y += nova_snap.o

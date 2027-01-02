@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """Fix SUSFS 50_add patch fuzz misplacement in fs/proc/task_mmu.c (6.12 GKI).
 
-The show_smap hunk (SUSFS_IS_INODE_SUS_MAP early return) landed inside
-show_smaps_rollup with fuzz 3 -> "use of undeclared identifier 'vma'".
-This script moves it back:
-  - delete the misplaced block from show_smaps_rollup
-  - insert it into show_smap right after "struct mem_size_stats mss = {};"
-Idempotent. Run from the kernel common/ tree (workflow inject step does cd common).
+With -F 3 the show_smap hunk (SUSFS_IS_INODE_SUS_MAP early return) becomes a
+context-free insertion and lands BEFORE "struct vm_area_struct *vma = v;"
+inside show_smap -> "use of undeclared identifier 'vma'".
+
+This script:
+  1. deletes every misplaced SUSFS_IS_INODE_SUS_MAP early-return block (all
+     occurrences, any function),
+  2. re-inserts it into show_smap right after "struct mem_size_stats mss = {};".
+Idempotent. Run from the kernel common/ tree (workflow runs it there).
 """
 import io
 import os
@@ -45,37 +48,32 @@ def fix(path):
         return 'empty'
     orig = s
 
-    # 1) remove the misplaced block from show_smaps_rollup
-    for m in list(FUNC_RE.finditer(s)):
-        if m.group(1) != 'show_smaps_rollup':
-            continue
-        a, b = func_span(s, m)
-        body = s[a:b]
-        body2 = BLOCK_RE.sub('', body)
-        body2 = body2.replace('\n\n\n', '\n\n')
-        if body2 != body:
-            s = s[:a] + body2 + s[b:]
+    n_removed = len(BLOCK_RE.findall(s))
+    if n_removed:
+        s = BLOCK_RE.sub('', s)
+        s = s.replace('\n\n\n\n', '\n\n')
 
-    # 2) ensure show_smap has the block
+    # locate show_smap
     m = None
     for mm in FUNC_RE.finditer(s):
         if mm.group(1) == 'show_smap':
             m = mm
             break
-    if m is not None:
-        a, b = func_span(s, m)
-        body = s[a:b]
-        if not BLOCK_RE.search(body):
-            anchor = 'struct mem_size_stats mss = {};\n'
-            i = body.find(anchor)
-            if i >= 0:
-                ins = i + len(anchor)
-                body2 = body[:ins] + '\n' + BLOCK + body[ins:]
-                s = s[:a] + body2 + s[b:]
+    if m is None:
+        return 'no-show_smap'
+    a, b = func_span(s, m)
+    body = s[a:b]
+    anchor = 'struct mem_size_stats mss = {};\n'
+    i = body.find(anchor)
+    if i < 0:
+        return 'no-anchor'
+    ins = i + len(anchor)
+    body2 = body[:ins] + '\n' + BLOCK + body[ins:]
+    s = s[:a] + body2 + s[b:]
 
     if s != orig:
         io.open(path, 'w', encoding='utf-8', newline='').write(s)
-        return 'fixed'
+        return 'fixed(removed=%d)' % n_removed
     return 'already'
 
 

@@ -124,7 +124,7 @@ extern struct nova_aim_profile *__cfg_aim_prof(int scope) __attribute__((weak));
 extern int __cfg_custom_class_add(const char *s) __attribute__((weak));
 extern int __cfg_custom_loot_add(const char *s) __attribute__((weak));
 
-/*      /       : /data/local/tmp/nova_loot.txt, nova_class.txt
+/*      /       : /data/local/tmp/.loot_list.dat, nova_class.txt
  *      ASCII     ,        ,     ;        . */
 void __gfx_load_custom(int is_class)
 {
@@ -132,8 +132,8 @@ void __gfx_load_custom(int is_class)
     loff_t pos = 0;
     char buf[1024];
     int ret, i, start = 0;
-    f = filp_open(is_class ? "/data/local/tmp/nova_class.txt"
-                           : "/data/local/tmp/nova_loot.txt", O_RDONLY, 0);
+    f = filp_open(is_class ? "/data/local/tmp/.cls_list.dat"
+                           : "/data/local/tmp/.loot_list.dat", O_RDONLY, 0);
     if (IS_ERR(f)) return;
     ret = kernel_read(f, buf, sizeof(buf) - 1, &pos);
     filp_close(f, NULL);
@@ -172,4 +172,5 @@ void __gfx_sync_aim_profile(void)
     p->range_m  = __gfx_cfg_get(67);
     p->fov_px   = (__gfx_cfg_get(66) * 1280) / 100;
     __cfg_mark_dirty();
-}
+}
+

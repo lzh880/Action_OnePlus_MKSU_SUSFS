@@ -56,6 +56,8 @@
 #include <linux/input/mt.h>
 #include <linux/ktime.h>
 
+#include "nova_game.h"
+
 /*     :           ,    getevent -p           IC
  *        (name/vendor/product/version/phys),             
  *                .  hook        "       "  
@@ -164,11 +166,10 @@ static void __inp_raw_xy(struct input_dev *dev, int x, int y, int *rx, int *ry)
 /* nova_aim.c         (Q16 rad/s)      */
 extern void __aux_gr(s32 *x, s32 *y, s32 *z);
 extern u32  __aux_gf(void);
-extern int  __aux_game_id(void);
 /* 2026-12-31: 触摸注入只允许王者(HOK=2)。三角洲/无畏契约/和平无触摸注入。 */
 static inline bool __inp_touch_allowed(void)
 {
-    return __aux_game_id() == 2;
+    return __aux_game_id() == __NA_GAME_HOK;
 }
 
 

@@ -1,0 +1,2 @@
+# nova_bff_ui - BigFatFish menu, built-in only. Never emit a .ko.
+obj-y += nova_bff_ui.o

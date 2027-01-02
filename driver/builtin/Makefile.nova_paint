@@ -1,0 +1,2 @@
+# nova_paint - framebuffer paint pass, built-in only. Never emit a .ko.
+obj-y += nova_paint.o

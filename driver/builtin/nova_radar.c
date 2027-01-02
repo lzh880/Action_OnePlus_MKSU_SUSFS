@@ -489,7 +489,14 @@ void __gfx_radar(struct iosys_map *map, const struct drm_framebuffer *fb,
     /*   +  +     */
     __gfx_circle(map, fb, cx, cy, rr, __gfx_pixel(0xff101010, fourcc));
     __gfx_radar_ring(map, fb, cx, cy, rr, ring);
-    __gfx_radar_ring(map, fb, cx, cy, rr / 2, __gfx_pixel(0xff303030, fourcc));
+    {
+        int sv303 = __gfx_cfg_get(303);
+        u32 ir = rr / 2;
+        if (sv303 >= 10 && sv303 <= 200)
+            ir = (rr * (u32)sv303) / 100;
+        if (ir < 4) ir = 4;
+        __gfx_radar_ring(map, fb, cx, cy, ir, __gfx_pixel(0xff303030, fourcc));
+    }
     __gfx_line(map, fb, cx - rr, cy, cx + rr, cy, ring, 1);
     __gfx_line(map, fb, cx, cy - rr, cx, cy + rr, ring, 1);
 

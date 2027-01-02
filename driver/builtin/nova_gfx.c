@@ -13,6 +13,8 @@
 #include "nova_gfx.h"
 #include "nova_cjk_font.h"
 
+extern u32 __vv_font_scale;
+
 static const u8 __gfx_font[64][5] = {
     {0x00,0x00,0x00,0x00,0x00}, /* space */
     {0x00,0x00,0x5f,0x00,0x00}, /* ! */
@@ -340,9 +342,11 @@ void __gfx_draw_menu_small(struct iosys_map *map, const struct drm_framebuffer *
     while (*s) {
         u8 c = (u8)*s;
         if (c < 0x80) {
+            u32 sc;
             if (!c) break;
-            __gfx_draw_text(map, fb, cx, y, &c, 1, word, 1);
-            cx += 6;
+            sc = __vv_font_scale ? __vv_font_scale : 1u;
+            __gfx_draw_text(map, fb, cx, y, &c, 1, word, sc);
+            cx += 6u * sc;
             s++;
         } else if ((c & 0xe0) == 0xe0 && (u8)s[1] && (u8)s[2]) {
             u16 cp = (u16)(((u32)(c & 0x0f) << 12) |

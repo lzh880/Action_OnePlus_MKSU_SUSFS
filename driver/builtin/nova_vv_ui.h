@@ -9,8 +9,13 @@ struct drm_framebuffer;
 
 #define __ZQ_PANEL_X    8
 #define __ZQ_PANEL_Y    8
-#define __ZQ_PANEL_W    520
-#define __ZQ_PANEL_H    420
+extern u32 __vv_lay_w;
+extern u32 __vv_lay_h;
+extern u32 __vv_lay_row_h;
+void __vv_lay_update(void);
+
+#define __ZQ_PANEL_W    (__vv_lay_w)
+#define __ZQ_PANEL_H    (__vv_lay_h)
 
 #define __ZQ_TAB_H      38
 #define __ZQ_VTABS      __VV_RAILS
@@ -18,7 +23,7 @@ struct drm_framebuffer;
 #define __ZQ_VISIBLE_ROWS 14
 #define __ZQ_COLS         3
 #define __ZQ_COL_W        ((__ZQ_PANEL_W - __ZQ_SIDE_W - 8) / __ZQ_COLS)
-#define __ZQ_ROW_H        21
+#define __ZQ_ROW_H        (__vv_lay_row_h)
 #define __ZQ_COL_X(c)     (__ZQ_PANEL_X + __ZQ_SIDE_W + 4 + (c) * __ZQ_COL_W)
 #define __ZQ_GRID_X       (__ZQ_PANEL_X + __ZQ_SIDE_W + 4)
 #define __ZQ_GRID_Y       (__ZQ_PANEL_Y + __ZQ_TAB_H + 6)

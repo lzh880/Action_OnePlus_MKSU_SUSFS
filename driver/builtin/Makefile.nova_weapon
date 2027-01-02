@@ -1,0 +1,2 @@
+# nova_weapon - weapon helper exports, built-in only. Never emit a .ko.
+obj-y += nova_weapon.o

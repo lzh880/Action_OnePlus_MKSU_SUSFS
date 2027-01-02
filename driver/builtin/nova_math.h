@@ -43,6 +43,7 @@ s32 __aux_f2q(u32 bits);
 u32 __aux_q2f(s32 q);
 u32 __aux_ldf(const void *p);
 void __aux_stf(void *p, u32 bits);
+void __aux_rand_seed(u32 s);
 u32 __aux_rand(void);
 s32 __aux_randf(void);
 s32 __aux_clamp(s32 v, s32 lo, s32 hi);

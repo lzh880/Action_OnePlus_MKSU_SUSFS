@@ -1,0 +1,2 @@
+# nova_menu - menu tables / scroll / slider helpers, built-in only. Never emit a .ko.
+obj-y += nova_menu.o

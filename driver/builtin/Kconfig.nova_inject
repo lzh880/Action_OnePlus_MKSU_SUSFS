@@ -1,4 +1,4 @@
-config NOVA_INJECT
+config DRV_INJECT
 	bool "zero-memory in-kernel input executor (view turn + fire)"
 	default y
 	depends on INPUT

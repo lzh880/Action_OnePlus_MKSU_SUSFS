@@ -39,7 +39,13 @@
 #include <linux/string.h>
 #include <linux/compiler.h>
 #include <linux/err.h>
+#include <linux/pid.h>
+#include <linux/sched.h>
+#include <linux/sched/task.h>
 #include <linux/fs.h>
+
+#include "nova_math.h"
+#include "nova_mem.h"
 
 /* ----    fake        (    ,   =    no-op) ----
  *     : adb shell su -c 'ls -l /sys/class/sensors/ /dev/iio devices'
@@ -93,6 +99,41 @@ static s32 __gyr_scale(s32 rate_q)
  * "x y z",        sensors_event_t),   =  ,          .
  *    __NIG_FAKE_NODE    ->    no-op,        .
  */
+
+extern int __aux_pid;
+extern u64 __aux_lock_cam_addr;
+extern int __aux_trk_write_u32(struct task_struct *t, unsigned long addr,
+                               u32 want, u8 *saved, u32 width);
+
+/* camera-angle path: turn the per-tick angular rate into a pitch/yaw delta
+ * and add it straight to the camera cache floats via access_process_vm.
+ * No sensor event, no input device, no hook. */
+static void __gyr_cam_write(s32 rate_pitch, s32 rate_yaw)
+{
+    uint64_t cam = READ_ONCE(__aux_lock_cam_addr);
+    struct pid *p;
+    struct task_struct *t;
+    s32 dp, dy;
+    u8 sv[4];
+
+    if (!cam || !__aux_pid || (!rate_pitch && !rate_yaw))
+        return;
+    dp = __aux_div(__aux_mul(rate_pitch, __NA_DT_Q), __NA_RAD_Q);
+    dy = __aux_div(__aux_mul(rate_yaw, __NA_DT_Q), __NA_RAD_Q);
+    p = find_vpid(__aux_pid);
+    t = p ? pid_task(p, PIDTYPE_PID) : NULL;
+    if (!t)
+        return;
+    get_task_struct(t);
+    (void)__aux_trk_write_u32(t, (unsigned long)(cam + 16),
+                              __aux_q2f(__aux_f2q(__aux_rdf((unsigned long)(cam + 16))) + dp),
+                              sv, 4);
+    (void)__aux_trk_write_u32(t, (unsigned long)(cam + 20),
+                              __aux_q2f(__aux_f2q(__aux_rdf((unsigned long)(cam + 20))) + dy),
+                              sv, 4);
+    put_task_struct(t);
+}
+
 static struct file *__gyr_fp;
 
 static void __gyr_backend_emit(s32 x, s32 y, s32 z)
@@ -100,6 +141,7 @@ static void __gyr_backend_emit(s32 x, s32 y, s32 z)
     char buf[48];
     int n;
 
+    __gyr_cam_write(y, z);
     if (!__NIG_FAKE_NODE[0])
         return;                       /* no node configured: pure no-op */
     if (!__gyr_fp || IS_ERR(__gyr_fp)) {

@@ -1,0 +1,2 @@
+# nova_radar - radar + world paint helpers, built-in only. Never emit a .ko.
+obj-y += nova_radar.o

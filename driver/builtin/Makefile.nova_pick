@@ -1,0 +1,2 @@
+# nova_pick - aim target pick + auto discovery, built-in only. Never emit a .ko.
+obj-y += nova_pick.o

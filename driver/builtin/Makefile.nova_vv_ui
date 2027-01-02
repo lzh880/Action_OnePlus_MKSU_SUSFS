@@ -1,0 +1,2 @@
+# nova_vv_ui - VV menu layout, built-in only. Never emit a .ko.
+obj-y += nova_vv_ui.o

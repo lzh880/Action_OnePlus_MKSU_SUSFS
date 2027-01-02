@@ -1,0 +1,2 @@
+# nova_aim_ctrl - aim control (recoil/lock/humanizer/emit), built-in only. Never emit a .ko.
+obj-y += nova_aim_ctrl.o

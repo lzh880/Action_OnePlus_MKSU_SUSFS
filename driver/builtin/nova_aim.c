@@ -1998,7 +1998,8 @@ static void __aux_arc_compute(u64 actors, u32 n, int self_x, int self_y,
         for (i = 0; i < cnt && i < NOVA_TARGET_MAX; i++) {
             const struct nova_target *t = &tg[i];
             int rank = (t->is_downed > 0) ? 1 : 0;
-            s32 px = __aux_f2q(t->bx) >> 16, py = __aux_f2q(t->by) >> 16;
+            s32 px = __aux_f2q(__aux_ldf(&t->bx)) >> 16;
+            s32 py = __aux_f2q(__aux_ldf(&t->by)) >> 16;
             s64 d = mode
                   ? (s64)t->dist_m * t->dist_m
                   : (s64)(px - cx) * (px - cx) + (s64)(py - cy) * (py - cy);
@@ -2033,8 +2034,8 @@ static void __aux_arc_compute(u64 actors, u32 n, int self_x, int self_y,
                           &sx, &sy))
                 continue;
             {
-                s32 tx = __aux_f2q(tg[best].bx) >> 16;
-                s32 ty = __aux_f2q(tg[best].by) >> 16;
+                s32 tx = __aux_f2q(__aux_ldf(&tg[best].bx)) >> 16;
+                s32 ty = __aux_f2q(__aux_ldf(&tg[best].by)) >> 16;
                 s32 dxp = (__aux_f2q(sx) >> 16) - tx;
                 s32 dyp = (__aux_f2q(sy) >> 16) - ty;
                 if (dxp * dxp + dyp * dyp > 16 * 16) continue;
@@ -2780,18 +2781,18 @@ static void __aux_scan_targets(void)
                 kq = __aux_off.HOK_MonLocX
                      ? (s32)__aux_f2q(__aux_rdf((unsigned long)
                                 (ma + __aux_off.HOK_MonLocX))) : 0;
-                mb->wx = (kq >> 16) / 100.0f;   /* cm -> m */
+                mb->wx = kq >> 16;   /* cm */
                 kq = __aux_off.HOK_MonLocY
                      ? (s32)__aux_f2q(__aux_rdf((unsigned long)
                                 (ma + __aux_off.HOK_MonLocY))) : 0;
-                mb->wy = (kq >> 16) / 100.0f;
+                mb->wy = kq >> 16;
                 /* W2S mob world pos -> fb pixels for screen overlay.
                  * z (height) is unknown: use 0; mobs sit on the ground,
                  * error is a few px vertically, acceptable for an icon. */
                 {
                     u32 mw[3];
-                    int wxv = (int)(mb->wx * 100.0f);   /* back to cm */
-                    int wyv = (int)(mb->wy * 100.0f);
+                    int wxv = mb->wx;   /* cm */
+                    int wyv = mb->wy;
                     mw[0] = (u32)((s32)wxv << 16);
                     mw[1] = (u32)((s32)wyv << 16);
                     mw[2] = 0;

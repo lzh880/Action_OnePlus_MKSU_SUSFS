@@ -696,7 +696,7 @@ static void __aux_clear(void)
 /* ------------------------------------------------------------------ */
 static int __init __aux_init(void)
 {
-    __aux_rng = (u32)jiffies | 1u;
+    __aux_rand_seed((u32)jiffies);
     __aux_clear();
     INIT_WORK(&__aux_work, __aux_work_fn);
     hrtimer_init(&__aux_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);

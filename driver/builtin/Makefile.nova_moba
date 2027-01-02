@@ -1,0 +1,2 @@
+# nova_moba - MOBA/HOK auto-tap logic, built-in only. Never emit a .ko.
+obj-y += nova_moba.o

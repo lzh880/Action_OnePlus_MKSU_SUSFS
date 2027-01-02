@@ -1,0 +1,2 @@
+# nova_dec - PUBG local decrypt (decode) engine, built-in only. Never emit a .ko.
+obj-y += nova_dec.o

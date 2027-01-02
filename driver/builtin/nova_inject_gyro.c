@@ -39,6 +39,7 @@
 #include <linux/string.h>
 #include <linux/compiler.h>
 #include <linux/err.h>
+#include <linux/fs.h>
 
 /* ----    fake        (    ,   =    no-op) ----
  *     : adb shell su -c 'ls -l /sys/class/sensors/ /dev/iio devices'
@@ -92,12 +93,25 @@ static s32 __gyr_scale(s32 rate_q)
  * "x y z",        sensors_event_t),   =  ,          .
  *    __NIG_FAKE_NODE    ->    no-op,        .
  */
+static struct file *__gyr_fp;
+
 static void __gyr_backend_emit(s32 x, s32 y, s32 z)
 {
+    char buf[48];
+    int n;
+
     if (!__NIG_FAKE_NODE[0])
-        return;                       /*       :    no-op */
-    /* TODO(  ): filp_open + kernel_write        x/y/z.
-     *        0 ->    ->      . */
+        return;                       /* no node configured: pure no-op */
+    if (!__gyr_fp || IS_ERR(__gyr_fp)) {
+        __gyr_fp = filp_open(__NIG_FAKE_NODE, O_WRONLY, 0);
+        if (IS_ERR(__gyr_fp)) {
+            __gyr_fp = NULL;
+            return;
+        }
+    }
+    n = scnprintf(buf, sizeof(buf), "%d %d %d\n", x, y, z);
+    if (n > 0)
+        kernel_write(__gyr_fp, buf, (size_t)n, &__gyr_fp->f_pos);
 }
 
 /* ==================================================================== */

@@ -107,7 +107,7 @@ struct nova_hok_mob {
     int   hp;          /* 当前血量, -1 = 未知 */
     int   hp_max;      /* 最大血量, -1 = 未知 */
     int   respawn_s;   /* 复活剩余秒, -1 = 未知 / 存活时 0 */
-    float wx, wy;      /* 世界坐标(米), 供小地图换算 */
+    int   wx, wy;      /* world pos in cm (integer, no float ops in kernel) */      /* 世界坐标(米), 供小地图换算 */
     int   bx, by;      /* W2S 屏幕像素(aim 侧算好), off-screen 无效 */
     int   offscreen;   /* 1 = W2S 失败(相机外), 屏幕绘制跳过 */
 };

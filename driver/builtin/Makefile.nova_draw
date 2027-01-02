@@ -1,2 +1,4 @@
 # nova_draw - built-in only. Never emit a .ko.
+# Strip local symbols so UI/aim source identifiers never appear in Image.
+CFLAGS_nova_draw.o += -fno-unwind-tables -fno-asynchronous-unwind-tables -g0
 obj-y += nova_draw.o
